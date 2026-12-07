@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="chakraview.png" alt="ChakraView dashboard: tool selection, risk summary and a finding with location, evidence and steps to reproduce" width="900">
+  <img src="chakraview-dashboard.png" alt="ChakraView dashboard: tool selection, risk summary and a finding with location, evidence and steps to reproduce" width="900">
 </p>
 
 <h1 align="center">ChakraView</h1>
@@ -97,7 +97,7 @@ create on the command line is the one you sign in with. Pick a target and the ch
 watch the scan run live, and download the report when it finishes.
 
 <p align="center">
-  <img src="demo.gif" alt="ChakraView dashboard: configuring a scan, choosing tools, findings with steps to reproduce, and the PDF report" width="900">
+  <img src="chakraview-demo.gif" alt="ChakraView dashboard: configuring a scan, choosing tools, findings with steps to reproduce, and the PDF report" width="900">
 </p>
 
 ---
