@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="chakraview.png" alt="ChakraView terminal output" width="800">
+  <img src="chakraview.png" alt="ChakraView dashboard: tool selection, risk summary and a finding with location, evidence and steps to reproduce" width="900">
 </p>
 
 <h1 align="center">ChakraView</h1>
