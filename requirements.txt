@@ -4,3 +4,7 @@ dnspython>=2.6.0
 rich>=13.7.0
 openpyxl>=3.1.0        # Excel report
 weasyprint>=62.0       # PDF report (falls back to headless Chromium if absent)
+
+# Floors for transitive dependencies with published advisories
+urllib3>=2.7.0         # CVE-2026-44431, CVE-2026-44432
+idna>=3.15             # CVE-2026-45409

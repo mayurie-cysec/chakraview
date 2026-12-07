@@ -309,6 +309,10 @@ def check_external(pages: dict[str, PageParser]) -> list[str]:
                 problems.append(f"{url} → no response")
             elif status == 429:
                 print(f"    (rate-limited, not checked: {url})")
+            elif status == 999:
+                # LinkedIn's answer to every automated client, whether or not
+                # the page exists. It cannot be verified from here.
+                print(f"    (blocks automated checks, not verified: {url})")
             elif status >= 400:
                 problems.append(f"{url} → HTTP {status}")
 

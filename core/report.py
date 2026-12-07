@@ -93,6 +93,10 @@ def write_all(result: ScanResult, out_dir: str, formats: list[str],
                 raise
             problems.append(f"{FORMAT_LABELS[fmt]} report not written: {exc}")
             continue
+        try:
+            os.chmod(path, 0o600)   # recon output about a target: owner only
+        except OSError:
+            pass
         paths[fmt] = path
     return paths
 

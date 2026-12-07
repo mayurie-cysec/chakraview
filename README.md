@@ -37,13 +37,30 @@ behind it and a remediation line.
 
 ## Install
 
-Python 3.10 or newer. Four dependencies, nothing compiled.
+Python 3.10 or newer, on Linux, macOS or Windows.
 
 ```bash
 git clone https://github.com/mayurie-cysec/chakraview
 cd chakraview
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
+
+Use the virtual environment. On Kali, Ubuntu and Debian a bare
+`pip install` stops with `externally-managed-environment`; inside `.venv` it
+works. Activate it again (`source .venv/bin/activate`) in every new terminal
+before running ChakraView.
+
+Six dependencies. Two of them only matter for reports:
+
+| Report | Needs | If it is missing |
+|---|---|---|
+| PDF | WeasyPrint, which uses the Pango system library. Linux: usually already present (`sudo apt install libpango-1.0-0 libpangoft2-1.0-0` if not). macOS: `brew install pango`. Windows: see the [WeasyPrint install guide](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html). | ChakraView tries a local Chrome/Chromium instead; if there is none, the PDF is skipped with a message and the other formats are still written. |
+| Excel | openpyxl (pure Python) | The Excel file is skipped with a message. |
+
+External tools (nmap, nuclei, …) are optional and installed separately — see
+[External tools](#external-tools).
 
 A GitHub token is needed for one thing only: GitHub code search, which is
 the check that finds committed credentials. GitHub does not allow code search
@@ -71,14 +88,16 @@ python3 chakraview.py -d example.com
 **Dashboard**
 
 ```bash
+python3 chakraview.py --create-user yourname --admin   # once: sets a password, shows a 2FA QR code
 python3 chakraview.py --serve
 ```
 
-Opens on `http://127.0.0.1:8787/`. Pick a target and the chakras you want,
+Opens on `http://127.0.0.1:8787/`. There is no sign-up page: the account you
+create on the command line is the one you sign in with. Pick a target and the chakras you want,
 watch the scan run live, and download the report when it finishes.
 
 <p align="center">
-  <img src="demo.gif" alt="ChakraView running against a target" width="900">
+  <img src="demo.gif" alt="ChakraView dashboard: configuring a scan, choosing tools, findings with steps to reproduce, and the PDF report" width="900">
 </p>
 
 ---
@@ -328,6 +347,34 @@ with the exact command recorded in the report.
 A tool that is not installed is listed but cannot be selected; active tools
 are not run with `--passive-only`.
 
+ChakraView does not install these for you. `python3 chakraview.py --list-tools`
+shows which ones it can find on your `PATH`.
+
+| Tool | Kali / Debian / Ubuntu | Elsewhere |
+|---|---|---|
+| nmap | `sudo apt install nmap` | [nmap.org/download](https://nmap.org/download.html) |
+| nuclei | `sudo apt install nuclei` | [projectdiscovery/nuclei](https://github.com/projectdiscovery/nuclei#install-nuclei) |
+| subfinder | `sudo apt install subfinder` | [projectdiscovery/subfinder](https://github.com/projectdiscovery/subfinder#installation) |
+| httpx | `sudo apt install httpx-toolkit` | [projectdiscovery/httpx](https://github.com/projectdiscovery/httpx#installation-instructions) |
+| ffuf | `sudo apt install ffuf` | [ffuf/ffuf](https://github.com/ffuf/ffuf#installation) |
+| nikto | `sudo apt install nikto` | [sullo/nikto](https://github.com/sullo/nikto) |
+| sslscan | `sudo apt install sslscan` | [rbsec/sslscan](https://github.com/rbsec/sslscan) |
+| WhatWeb | `sudo apt install whatweb` | [urbanadventurer/WhatWeb](https://github.com/urbanadventurer/WhatWeb) |
+| wafw00f | `sudo apt install wafw00f` | `pip install wafw00f` |
+| theHarvester | `sudo apt install theharvester` | [laramies/theHarvester](https://github.com/laramies/theHarvester) |
+| dnsrecon | `sudo apt install dnsrecon` | `pip install dnsrecon` |
+
+Things worth knowing:
+
+- **httpx name clash.** The Python package `httpx` installs a command with the
+  same name as ProjectDiscovery's httpx. ChakraView looks for `httpx-toolkit`
+  first and ignores the Python one.
+- **nmap and UDP.** nmap's UDP scan (`-sU`) needs root. Without it ChakraView
+  runs nmap for TCP only and says so; its own built-in UDP scan needs no
+  privileges. Use `sudo` only if you want nmap's UDP results.
+- **nuclei takes time.** A run is stopped after 15 minutes (45 with `--deep`);
+  what it found up to then is kept and the tool is marked `partial`.
+
 > Everything ChakraView produces is **reconnaissance output**, not a confirmed
 > vulnerability. Archive and search-engine results show what was once
 > reachable, not necessarily what is reachable now. Confirm each item against
@@ -382,7 +429,7 @@ The checks are drawn from these. Useful whether or not you use ChakraView.
 - [OWASP Top 10](https://owasp.org/www-project-top-ten/)
 - [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/)
 - [NIST SP 800-115 — Technical Guide to Information Security Testing](https://csrc.nist.gov/pubs/sp/800/115/final)
-- [PTES — Intelligence Gathering](http://www.pentest-standard.org/index.php/Intelligence_Gathering)
+- [PTES — Intelligence Gathering](https://pentest-standard.readthedocs.io/en/latest/intelligence_gathering.html)
 - [MITRE ATT&CK — Reconnaissance (TA0043)](https://attack.mitre.org/tactics/TA0043/)
 
 **What specific chakras test**
@@ -416,7 +463,12 @@ python3 tools/check_links.py --external
 
 ## Licence
 
-MIT.
+[MIT](LICENSE) — Copyright © 2026 Mayuri Patwardhan.
+
+You may use, modify and redistribute ChakraView, including commercially, as
+long as the copyright notice and licence text stay with it. It comes with no
+warranty, and the licence does not authorise you to scan anything: only test
+systems you own or have written permission to test.
 
 Artwork on the project site is public domain, sourced from Wikimedia Commons
 and credited in [CREDITS.md](CREDITS.md).

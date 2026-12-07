@@ -5,8 +5,8 @@ ChakraView — strategic reconnaissance formation.
 Ten chakras run in order against one target: GitHub OSINT, infrastructure,
 DNS and mail posture, archive archaeology, subdomain enumeration, HTTP
 probing, takeover detection, port scanning, JavaScript mining and a dork
-arsenal. Findings are collected into one model and written out as text, JSON,
-Markdown or a self-contained HTML page.
+arsenal. Findings are collected into one model and written out as HTML, PDF,
+Excel or JSON.
 
     python3 chakraview.py -d example.com
     python3 chakraview.py -d example.com --deep -f all
@@ -14,7 +14,11 @@ Markdown or a self-contained HTML page.
     python3 chakraview.py --serve
 
 Authorised reconnaissance only. Several chakras send traffic to the target.
+
+Copyright (c) 2026 Mayuri Patwardhan. Released under the MIT License; see
+the LICENSE file.
 """
+# SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 
@@ -33,7 +37,7 @@ from core.report import FORMAT_ALIASES, FORMATS, write_all  # noqa: E402
 from core.tools import TOOL_KEYS, catalogue  # noqa: E402
 from core.ui import TerminalUI  # noqa: E402
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 
 EPILOG = f"""
 chakras (use with --only / --skip):
