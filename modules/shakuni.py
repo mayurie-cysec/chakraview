@@ -90,6 +90,12 @@ async def run(ctx: Context) -> None:
                    "committed credentials, and GitHub requires authentication "
                    "for it. Set GITHUB_TOKEN with a read-only token and re-run "
                    "this chakra for full coverage.",
+            location="https://api.github.com/search/code (requires authentication)",
+            impact="This is a gap in coverage, not a weakness in the target: "
+                   "committed credentials would not have been found by this scan.",
+            steps=["Create a GitHub token with no scopes: https://github.com/settings/tokens",
+                   "export GITHUB_TOKEN=<token>",
+                   f"Re-run: python3 chakraview.py -d {ctx.target} --only github"],
             chakra="SHAKUNI",
         )
 
@@ -148,6 +154,9 @@ async def run(ctx: Context) -> None:
         sem = asyncio.Semaphore(5)
         emails: set[str] = set()
         contributors: set[str] = set()
+        # Where each address was first seen, so a finding can point at the
+        # exact commit instead of only naming the address.
+        seen_in: dict[str, str] = {}
 
         async def read_commits(repo: dict) -> None:
             async with sem:
@@ -164,6 +173,10 @@ async def run(ctx: Context) -> None:
                 email = shuddhi.sanitize(author.get("email") or "", max_len=160).lower()
                 if email and "noreply" not in email and "@" in email:
                     emails.add(email)
+                    sha = shuddhi.sanitize(commit.get("sha") or "", max_len=40)
+                    if email not in seen_in and sha:
+                        seen_in[email] = (
+                            f"https://github.com/{repo['full_name']}/commit/{sha[:12]}")
                 login = ((commit.get("author") or {}) or {}).get("login") or ""
                 if login:
                     contributors.add(shuddhi.sanitize(login, max_len=60))
@@ -177,15 +190,37 @@ async def run(ctx: Context) -> None:
             res.report(
                 Severity.LOW,
                 f"{len(corporate)} corporate email addresses in public commit history",
-                asset=ctx.target,
-                detail="Commit metadata in public repositories exposes the "
-                       "organisation's email address format and a list of real "
-                       "staff addresses. That is the input for credential "
-                       "stuffing and for targeted phishing.",
-                evidence=", ".join(corporate[:12]),
+                asset=f"github.com/{org_name}",
+                location=f"Commit author metadata of {len(top_repos)} public "
+                         f"repositories under https://github.com/{org_name}",
+                detail=f"{len(corporate)} addresses ending in @{apex} appear as the "
+                       "author email on commits in the organisation's public "
+                       "repositories. Git records the author's email in every "
+                       "commit, and GitHub serves it to anyone through its API "
+                       "and through the .patch view of a commit.",
+                impact="The list gives an attacker real staff addresses and the "
+                       "format they follow (for example first.last@), which is "
+                       "the input for targeted phishing and for password "
+                       "spraying against the organisation's login portals.",
+                evidence=f"GET {API}/repos/{top_repos[0]['full_name']}/commits "
+                         f"returned commits whose commit.author.email ends in @{apex}",
+                affected=[f"{email} — {seen_in[email]}" if email in seen_in else email
+                          for email in corporate[:100]],
+                steps=[
+                    "Open any commit link listed under Affected and add .patch to "
+                    "the URL — the From: line shows the author address.",
+                    f"Or query the API: curl -s {API}/repos/"
+                    f"{top_repos[0]['full_name']}/commits?per_page=100 "
+                    "| grep '\"email\"' | sort -u",
+                    f"Confirm the addresses end in @{apex} and belong to current staff.",
+                ],
                 chakra="SHAKUNI",
-                remediation="Ask contributors to enable commit email privacy in "
-                            "their GitHub settings.",
+                remediation="Ask contributors to enable 'Keep my email addresses "
+                            "private' and 'Block command line pushes that expose "
+                            "my email' in GitHub settings. Existing commits keep "
+                            "the address, so treat the list as public: enforce "
+                            "MFA on those accounts.",
+                references=["https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-personal-account-on-github/managing-email-preferences/setting-your-commit-email-address"],
             )
             ctx.progress.hit(key, f"{len(corporate)} corporate emails in commits")
 
@@ -238,13 +273,28 @@ async def run(ctx: Context) -> None:
             res.report(
                 Severity.HIGH,
                 f"{len(high_value)} sensitive files on GitHub reference this domain",
-                asset=ctx.target,
-                detail="Public code search returned files whose names indicate "
-                       "credentials or infrastructure configuration, in "
-                       "repositories that mention the target domain. Each needs "
-                       "manual review — a real credential here is already "
-                       "public and already indexed.",
-                evidence="; ".join(f"{leak['repo']}/{leak['path']}" for leak in high_value[:8]),
+                asset="github.com",
+                location=high_value[0]["url"] or
+                         f"github.com/{high_value[0]['repo']}/{high_value[0]['path']}",
+                detail="GitHub code search returned files whose names indicate "
+                       "credentials or infrastructure configuration (.env, "
+                       "id_rsa, credentials, config) in public repositories "
+                       f"that mention {apex}.",
+                impact="If any of these files holds a live secret it is already "
+                       "public and already indexed by scrapers: database "
+                       "passwords, API keys and private keys give direct access "
+                       "to the systems they belong to.",
+                evidence=f"Code search query: {high_value[0]['query']}",
+                affected=[leak["url"] or f"{leak['repo']}/{leak['path']}"
+                          for leak in high_value[:60]],
+                steps=[
+                    "Open each URL listed under Affected and read the file.",
+                    "Repeat the search in a browser: https://github.com/search?type=code&q="
+                    + high_value[0]["query"].replace(" ", "+").replace('"', "%22"),
+                    "For every value that looks like a credential, check whether "
+                    "it is still valid — with the owner's permission — before "
+                    "reporting it.",
+                ],
                 chakra="SHAKUNI",
                 remediation="Review each hit. Rotate anything live, then purge "
                             "it from git history — deleting the file is not "
@@ -257,12 +307,18 @@ async def run(ctx: Context) -> None:
             res.report(
                 Severity.INFO,
                 f"{len(data['leaks'])} public code results mention this domain",
-                asset=ctx.target,
-                detail="None of the filenames look like credential stores, but "
-                       "the matches show where the domain appears in public "
-                       "code and are worth a skim for hardcoded hostnames and "
-                       "internal URLs.",
-                evidence="; ".join(f"{leak['repo']}/{leak['path']}" for leak in data["leaks"][:8]),
+                asset="github.com",
+                location=data["leaks"][0]["url"] or f"github.com/{data['leaks'][0]['repo']}",
+                detail=f"GitHub code search found {apex} mentioned in public "
+                       "code. None of the filenames look like credential stores.",
+                impact="The matches show where the domain appears in public code "
+                       "and are worth reading for hardcoded hostnames, internal "
+                       "URLs and API routes.",
+                evidence=f"Code search query: {data['leaks'][0]['query']}",
+                affected=[leak["url"] or f"{leak['repo']}/{leak['path']}"
+                          for leak in data["leaks"][:60]],
+                steps=["Open each URL listed under Affected and search the file "
+                       f"for {apex}."],
                 chakra="SHAKUNI",
             )
 
@@ -271,10 +327,20 @@ async def run(ctx: Context) -> None:
             Severity.INFO,
             f"{len(data['repos'])} public repositories under '{org_name}'",
             asset=f"github.com/{org_name}",
-            detail="Public repositories disclose the technology stack, internal "
+            location=f"https://github.com/orgs/{org_name}/repositories",
+            detail=f"The GitHub organisation '{org_name}' publishes "
+                   f"{len(data['repos'])} repositories.",
+            impact="Public repositories disclose the technology stack, internal "
                    "service names and deployment patterns, which narrows the "
                    "rest of the engagement considerably.",
-            evidence=", ".join(r["full_name"] for r in data["repos"][:12]),
+            evidence=f"GET {API}/orgs/{org_name}/repos returned "
+                     f"{len(data['repos'])} repositories",
+            affected=[f"https://github.com/{r['full_name']}" for r in data["repos"][:100]],
+            steps=[f"Browse https://github.com/orgs/{org_name}/repositories",
+                   f"Or: curl -s '{API}/orgs/{org_name}/repos?per_page=100' "
+                   "| grep full_name",
+                   "Confirm the organisation really belongs to the target — the "
+                   "name is derived from the domain."],
             chakra="SHAKUNI",
         )
 

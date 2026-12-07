@@ -112,23 +112,64 @@
   .filters button:hover{color:var(--text); border-color:var(--saffron)}
 
   .find{background:var(--abyss); border:1px solid var(--border);
-    border-left:3px solid var(--saffron); border-radius:var(--radius);
-    padding:15px 17px; margin-bottom:11px}
+    border-left:3px solid var(--sev-info); border-radius:var(--radius);
+    margin-bottom:14px; overflow:hidden}
   .find.critical{border-left-color:var(--sev-critical)}
   .find.high{border-left-color:var(--sev-high)}
   .find.medium{border-left-color:var(--sev-medium)}
   .find.low{border-left-color:var(--sev-low)}
   .find.info{border-left-color:var(--sev-info)}
-  .find h3{font-size:15.5px; margin:9px 0 9px; word-break:break-word}
-  .find dl{display:grid; grid-template-columns:100px 1fr; gap:6px 14px; margin:0;
-    font-size:13.5px}
-  .find dt{color:var(--faint); font-size:10.5px; letter-spacing:.11em;
-    text-transform:uppercase; padding-top:2px}
-  .find dd{margin:0; min-width:0; overflow-wrap:anywhere}
-  .find dd.ev{color:var(--marigold); font-family:var(--mono); font-size:12.5px}
-  .find dd.fix{color:var(--ok)}
-  @media (max-width:620px){.find dl{grid-template-columns:1fr; gap:1px}
-    .find dt{margin-top:9px}}
+  .find-head{display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+    padding:13px 16px 11px}
+  .find-head .fid{font-family:var(--mono); font-size:12px; color:var(--faint)}
+  .find h3{font-size:15.5px; margin:0; flex:1 1 260px; word-break:break-word}
+  .find-where{display:grid; gap:1px; background:var(--border);
+    border-top:1px solid var(--border); border-bottom:1px solid var(--border);
+    grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+  .find-where div{background:var(--surface); padding:8px 16px; min-width:0}
+  .find-where dt, .find-body h4{color:var(--faint); font-size:10.5px;
+    letter-spacing:.11em; text-transform:uppercase; font-weight:600}
+  .find-where dd{margin:1px 0 0; overflow-wrap:anywhere; font-family:var(--mono);
+    font-size:12.5px; color:var(--marigold)}
+  .find-where dd.plain{font-family:inherit; color:var(--text); font-size:13.5px}
+  .find-body{padding:4px 16px 14px; font-size:14px}
+  .find-body h4{margin:13px 0 4px; color:var(--saffron)}
+  .find-body p{margin:0; overflow-wrap:anywhere}
+  .find-body .ev{font-family:var(--mono); font-size:12.5px; color:var(--marigold);
+    background:var(--void); border:1px solid var(--border);
+    border-left:3px solid var(--saffron); border-radius:8px; padding:8px 11px;
+    white-space:pre-wrap; overflow-wrap:anywhere}
+  .find-body .fix{color:var(--ok); background:rgba(147,201,67,.06);
+    border:1px solid var(--border); border-left:3px solid var(--ok);
+    border-radius:8px; padding:8px 11px}
+  .find-items{list-style:none; margin:0; padding:0; border:1px solid var(--border);
+    border-radius:8px; overflow:hidden; font-family:var(--mono); font-size:12.5px}
+  .find-items li{padding:5px 11px; border-top:1px solid var(--border);
+    overflow-wrap:anywhere}
+  .find-items li:first-child{border-top:0}
+  .find-more{font:inherit; font-size:12.5px; color:var(--marigold); background:none;
+    border:0; padding:6px 0 0; cursor:pointer}
+  .find-steps{list-style:none; margin:0; padding:0; counter-reset:step}
+  .find-steps li{counter-increment:step; position:relative; padding:4px 0 4px 32px}
+  .find-steps li::before{content:counter(step); position:absolute; left:0; top:4px;
+    width:21px; height:21px; border-radius:50%; background:var(--bhagwa); color:#fff;
+    font-size:11.5px; font-weight:700; display:flex; align-items:center;
+    justify-content:center}
+  .find-steps .cmd{display:block; margin:4px 0 2px; font-family:var(--mono);
+    font-size:12.5px; background:#000; color:var(--text); border:1px solid var(--border);
+    border-radius:8px; padding:7px 10px; white-space:pre-wrap; overflow-wrap:anywhere;
+    user-select:all}
+  .find-steps .note{display:block; font-size:12.5px; color:var(--muted)}
+  .hint{font-size:12px; color:var(--faint); margin:9px 0 0}
+  .tool-picks{display:grid; gap:9px}
+  .tool-picks .check{align-items:flex-start; font-size:13px; min-width:0}
+  .tool-picks .check input{margin-top:2px}
+  .tool-picks .tname{color:var(--text); font-weight:600}
+  .tool-picks .tcat{font-size:10px; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--saffron); margin-left:7px}
+  .tool-picks .tsum{display:block; font-size:12px; color:var(--faint)}
+  .tool-picks .check.off{opacity:.5}
+  .tool-picks .check.off .tsum{color:var(--muted)}
 
   .tabs{display:flex; gap:4px; border-bottom:1px solid var(--border);
     margin-bottom:18px; overflow-x:auto}
@@ -206,29 +247,63 @@
         </div>
       </fieldset>
 
-      <div class="field field-row">
-        <div>
-          <label for="ports">Port profile</label>
-          <select id="ports" name="ports">
-            <option value="top10">top10</option>
-            <option value="top25" selected>top25</option>
-            <option value="top100">top100</option>
-          </select>
+      <fieldset>
+        <legend>Port scan</legend>
+        <div class="field-row">
+          <div>
+            <label for="ports">Ports</label>
+            <select id="ports" name="ports">
+              <option value="top10">Top 10</option>
+              <option value="top25" selected>Top 25</option>
+              <option value="top100">Top 100</option>
+              <option value="top1000">Top 1000</option>
+              <option value="all">All ports (1-65535)</option>
+              <option value="custom">Custom list</option>
+            </select>
+          </div>
+          <div>
+            <label for="protocol">Protocol</label>
+            <select id="protocol" name="protocol">
+              <option value="tcp" selected>TCP</option>
+              <option value="udp">UDP</option>
+              <option value="both">TCP + UDP</option>
+            </select>
+          </div>
         </div>
-        <div>
-          <label for="concurrency">Concurrency</label>
-          <input type="number" id="concurrency" name="concurrency" value="50"
-                 min="1" max="200" step="1">
+        <div class="field" id="custom-ports-field" hidden style="margin:12px 0 0">
+          <label for="custom-ports">Ports and ranges</label>
+          <input type="text" id="custom-ports" name="custom-ports"
+                 placeholder="22,80,443,8000-8100" spellcheck="false">
         </div>
+        <p class="hint" id="ports-hint"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Tools</legend>
+        <p class="hint" style="margin:0 0 11px">
+          External tools installed on this server. Each one you tick is run
+          against the target and its results are merged into the findings.
+        </p>
+        <div class="tool-picks" id="tool-picks"><!-- filled by script --></div>
+        <div class="pick-actions">
+          <button type="button" data-tools="all">All installed</button>
+          <button type="button" data-tools="none">None</button>
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="concurrency">Concurrency</label>
+        <input type="number" id="concurrency" name="concurrency" value="50"
+               min="1" max="200" step="1">
       </div>
 
       <fieldset>
         <legend>Reports to write</legend>
         <div class="chakra-picks">
           <label class="check"><input type="checkbox" name="fmt" value="html" checked> HTML</label>
-          <label class="check"><input type="checkbox" name="fmt" value="json" checked> JSON</label>
-          <label class="check"><input type="checkbox" name="fmt" value="md"> Markdown</label>
-          <label class="check"><input type="checkbox" name="fmt" value="txt"> Text</label>
+          <label class="check"><input type="checkbox" name="fmt" value="pdf" checked> PDF</label>
+          <label class="check"><input type="checkbox" name="fmt" value="xlsx"> Excel</label>
+          <label class="check"><input type="checkbox" name="fmt" value="json"> JSON</label>
         </div>
       </fieldset>
 
@@ -290,6 +365,8 @@
                   aria-controls="view-findings" aria-selected="true">Findings</button>
           <button type="button" role="tab" id="tab-hosts"
                   aria-controls="view-hosts" aria-selected="false">Hosts</button>
+          <button type="button" role="tab" id="tab-ports"
+                  aria-controls="view-ports" aria-selected="false">Ports</button>
           <button type="button" role="tab" id="tab-takeover"
                   aria-controls="view-takeover" aria-selected="false">Takeover</button>
           <button type="button" role="tab" id="tab-errors"
@@ -304,6 +381,10 @@
 
         <div role="tabpanel" id="view-hosts" aria-labelledby="tab-hosts" hidden>
           <div class="scroll" id="hosts"></div>
+        </div>
+
+        <div role="tabpanel" id="view-ports" aria-labelledby="tab-ports" hidden>
+          <div class="scroll" id="ports-table"></div>
         </div>
 
         <div role="tabpanel" id="view-takeover" aria-labelledby="tab-takeover" hidden>

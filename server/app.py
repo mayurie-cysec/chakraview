@@ -33,12 +33,15 @@ from http import cookies as http_cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+from core import qr
 from core.auth import (SESSION_COOKIE, Auth, AuthError, constant_time_eq,
                        password_problem, recovery_codes, totp_uri)
 from core.context import CHAKRA_KEYS, CHAKRAS, PORT_PROFILES, Config, ProgressSink
 from core.db import Database
 from core.engine import normalise_target, run_scan
-from core.report import FORMATS, write_all
+from core.ports import PROFILE_LABELS, PROTOCOLS, parse_ports
+from core.report import FORMAT_LABELS, FORMATS, normalise_formats, write_all
+from core import tools as external
 from core.store import (ACTIVE_STATUSES, ALL_STATUSES, STATUS_CANCELLED,
                         STATUS_COMPLETED, STATUS_FAILED, STATUS_RUNNING,
                         ScanStore)
@@ -229,12 +232,22 @@ def summarise(result) -> dict:
         "findings": [f.to_dict() for f in result.findings_sorted()],
         "hosts": [
             {"host": e.host, "status": e.status, "ips": e.ips[:3], "title": e.title,
-             "tech": e.tech[:6], "ports": e.ports, "cname": e.cname, "url": e.url,
+             "tech": e.tech[:6], "ports": e.ports, "udp_ports": e.udp_ports,
+             "cname": e.cname, "url": e.url,
              "sources": sorted(e.sources)}
             for e in sorted(result.subdomains.values(),
                             key=lambda x: (x.status or 999, x.host))
         ],
         "takeover": result.takeover,
+        "ports": [
+            {"host": host, "port": r.get("port"), "proto": r.get("proto", "tcp"),
+             "service": r.get("service", ""),
+             "detail": r.get("version") or r.get("banner") or ""}
+            for host, records in sorted(
+                ((result.infra or {}).get("open_ports") or {}).items())
+            for r in records
+        ][:3000],
+        "tools": result.tools,
         "technologies": (result.infra or {}).get("technologies", {}),
         "skipped": result.skipped,
         "errors": result.errors[:30],
@@ -253,10 +266,14 @@ def run_scan_thread(scan: Scan) -> None:
             run_scan(scan.cfg, progress=sink, cancelled=lambda: scan.cancelled))
 
         reports: dict[str, str] = {}
+        problems: list[str] = []
         try:
-            reports = write_all(result, REPORT_DIR, scan.cfg.formats)
+            reports = write_all(result, REPORT_DIR, scan.cfg.formats, problems)
         except OSError as exc:
-            scan.emit("note", key="dorks", text=f"report not written: {exc}")
+            problems.append(f"report not written: {exc}")
+        for problem in problems:
+            result.errors.append(problem)
+            scan.emit("note", key="dorks", text=shuddhi.sanitize(problem, max_len=300))
 
         summary = summarise(result)
         names = {fmt: os.path.basename(path) for fmt, path in reports.items()}
@@ -293,11 +310,32 @@ def parse_scan_request(body: dict) -> tuple[Config | None, str]:
 
     only = [k for k in body.get("only", []) if k in CHAKRA_KEYS]
     skip = [k for k in body.get("skip", []) if k in CHAKRA_KEYS]
-    formats = [f for f in body.get("formats", ["html", "json"]) if f in FORMATS] \
-        or ["html", "json"]
-    ports_profile = str(body.get("ports", "top25")).lower()
-    if ports_profile not in PORT_PROFILES:
+    requested = body.get("formats", ["html", "pdf"])
+    formats = normalise_formats([str(f).lower() for f in requested]
+                                if isinstance(requested, list) else []) or ["html", "pdf"]
+
+    # A profile name, or the operator's own list and ranges.
+    custom_ports: list[int] = []
+    ports_profile = str(body.get("ports", "top25")).strip().lower()
+    if ports_profile == "custom":
+        try:
+            custom_ports = parse_ports(str(body.get("custom_ports", ""))[:2000])
+        except ValueError:
+            return None, "Custom ports must be numbers and ranges, e.g. 22,80,8000-8100."
+        if not custom_ports:
+            return None, "Enter the ports to scan, e.g. 22,80,8000-8100."
+    elif ports_profile not in PORT_PROFILES:
         ports_profile = "top25"
+    protocol = str(body.get("protocol", "tcp")).lower()
+    if protocol not in PROTOCOLS:
+        protocol = "tcp"
+
+    # Tools are matched against the registry and must be installed on this
+    # server. The request names a tool; it never supplies a command.
+    wanted = body.get("tools", [])
+    installed = {t["key"] for t in external.catalogue() if t["installed"]}
+    tools = [k for k in external.TOOL_KEYS
+             if isinstance(wanted, list) and k in wanted and k in installed]
 
     try:
         concurrency = max(1, min(200, int(body.get("concurrency", 50))))
@@ -308,10 +346,11 @@ def parse_scan_request(body: dict) -> tuple[Config | None, str]:
     cfg = Config(domain=target, out_dir=REPORT_DIR, formats=formats,
                  concurrency=concurrency, timeout=timeout, only=only, skip=skip,
                  passive_only=bool(body.get("passive_only")),
-                 ports_profile=ports_profile, deep=bool(body.get("deep")),
+                 ports_profile=ports_profile, custom_ports=custom_ports,
+                 protocol=protocol, tools=tools, deep=bool(body.get("deep")),
                  quiet=True, plain=True)
-    if not cfg.active_chakras():
-        return None, "No chakras selected."
+    if not cfg.active_chakras() and not cfg.tools:
+        return None, "Select at least one chakra or tool."
     return cfg, ""
 
 
@@ -559,8 +598,17 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if outcome["stage"] == "totp":
+            enrol = outcome["enrol"]
+            if enrol:
+                # Scanning beats typing 32 base32 characters. The code is
+                # drawn here, never by a third-party service: it is the
+                # account's second factor.
+                try:
+                    enrol = dict(enrol, qr=qr.svg_data_uri(enrol["uri"]))
+                except ValueError:
+                    enrol = dict(enrol, qr="")
             self._json(200, {"stage": "totp", "challenge": outcome["challenge"],
-                             "enrol": outcome["enrol"]})
+                             "enrol": enrol})
             return
         self._issue_session(outcome)
 
@@ -688,8 +736,16 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/chakras":
-            self._json(200, {"chakras": CHAKRAS, "port_profiles": list(PORT_PROFILES),
-                             "formats": list(FORMATS), "statuses": list(ALL_STATUSES)})
+            self._json(200, {
+                "chakras": CHAKRAS,
+                "port_profiles": [{"key": k, "label": PROFILE_LABELS.get(k, k)}
+                                  for k in PORT_PROFILES],
+                "protocols": list(PROTOCOLS),
+                "formats": [{"key": f, "label": FORMAT_LABELS[f]} for f in FORMATS],
+                "tools": [{k: t[k] for k in ("key", "name", "category", "chakra", "active",
+                                             "summary", "installed", "install")}
+                          for t in external.catalogue()],
+                "statuses": list(ALL_STATUSES)})
             return
 
         if path == "/api/history":
@@ -843,8 +899,9 @@ class Handler(BaseHTTPRequestHandler):
 
         ctype = {"html": "text/html; charset=utf-8",
                  "json": "application/json; charset=utf-8",
-                 "md": "text/markdown; charset=utf-8",
-                 "txt": "text/plain; charset=utf-8"}.get(
+                 "pdf": "application/pdf",
+                 "xlsx": "application/vnd.openxmlformats-officedocument."
+                         "spreadsheetml.sheet"}.get(
             safe.rsplit(".", 1)[-1], "application/octet-stream")
         with open(path, "rb") as handle:
             body = handle.read()

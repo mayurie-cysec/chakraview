@@ -1,23 +1,32 @@
 """
 ABHIMANYU — the one who breaks into the formation.
 
-A TCP connect scan across the live hosts, with a banner grab on anything that
-answers. The point is not a port list; it is finding the services that should
-never have been reachable from the internet — a database, a cache with no
-auth, a container API, an admin panel on a high port.
+A port scan across the live hosts, over TCP and UDP. The point is not a port
+list; it is finding the services that should never have been reachable from
+the internet — a database, a cache with no auth, a container API, an SNMP
+agent still answering to "public".
 
-Connect scanning is deliberate: it completes the handshake, so a result is a
-service that genuinely accepted a connection rather than an inference from a
+TCP is a connect scan: it completes the handshake, so a result is a service
+that genuinely accepted a connection rather than an inference from a
 half-open probe.
+
+UDP has no handshake, so the only certain result is an answer. Each common
+UDP service is sent a request in its own protocol, and a port is reported
+open only when something replies. Silence is not reported — it cannot be told
+apart from a firewall.
 """
 
 from __future__ import annotations
 
 import asyncio
+import resource
+import struct
+from typing import Iterator, Sequence
 
 from core.context import Context
 from core.models import Severity, Subdomain
-from core.net import grab_banner, tcp_open
+from core.net import grab_banner, tcp_open, udp_probe
+from core.ports import service_name
 from modules import shuddhi
 
 SERVICES: dict[int, str] = {
@@ -110,100 +119,350 @@ BANNER_PORTS = {
 }
 
 
-async def run(ctx: Context) -> None:
-    res = ctx.result
-    key = "ports"
-    ports = ctx.cfg.ports
 
-    # One host per unique address, so a round-robin pool is not scanned
-    # a dozen times for identical results.
+# ── UDP ───────────────────────────────────────────────────────────────────
+
+def _snmp_get(community: bytes = b"public") -> bytes:
+    """SNMPv1 GetRequest for sysDescr.0 — the standard discovery probe."""
+    def tlv(tag: int, body: bytes) -> bytes:
+        return bytes([tag, len(body)]) + body
+    oid = tlv(0x06, bytes([0x2B, 6, 1, 2, 1, 1, 1, 0]))
+    varbinds = tlv(0x30, tlv(0x30, oid + tlv(0x05, b"")))
+    pdu = tlv(0xA0, tlv(0x02, b"\x43\x56\x00\x01") + tlv(0x02, b"\x00")
+              + tlv(0x02, b"\x00") + varbinds)
+    return tlv(0x30, tlv(0x02, b"\x00") + tlv(0x04, community) + pdu)
+
+
+def _dns_query(name: str, qtype: int, qclass: int = 1) -> bytes:
+    labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
+    return (b"\x43\x56\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+            + labels + b"\x00" + struct.pack(">HH", qtype, qclass))
+
+
+# A request each service will answer if it is there. Ports without an entry
+# are sent a single null byte, which only the chattiest services reply to.
+UDP_PAYLOADS: dict[int, bytes] = {
+    53: _dns_query("version.bind", 16, 3),
+    69: b"\x00\x01chakraview-probe\x00octet\x00",
+    111: struct.pack(">10I", 0x43560001, 0, 2, 100000, 2, 0, 0, 0, 0, 0),
+    123: b"\x1b" + b"\x00" * 47,
+    137: (b"\x43\x56\x00\x10\x00\x01\x00\x00\x00\x00\x00\x00"
+          b"\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00\x00\x21\x00\x01"),
+    161: _snmp_get(),
+    520: b"\x01\x01\x00\x00" + b"\x00" * 16 + b"\x00\x00\x00\x10",
+    623: b"\x06\x00\xff\x06\x00\x00\x11\xbe\x80\x00\x00\x00",
+    1194: b"\x38" + b"\x43\x56" * 4 + b"\x00\x00\x00\x00\x00",
+    1434: b"\x02",
+    1900: (b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+           b'MAN: "ssdp:discover"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n'),
+    5060: (b"OPTIONS sip:probe@chakraview.invalid SIP/2.0\r\n"
+           b"Via: SIP/2.0/UDP chakraview.invalid;branch=z9hG4bK-cv\r\n"
+           b"From: <sip:probe@chakraview.invalid>;tag=cv\r\n"
+           b"To: <sip:probe@chakraview.invalid>\r\nCall-ID: cv-probe\r\n"
+           b"CSeq: 1 OPTIONS\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n"),
+    5353: _dns_query("_services._dns-sd._udp.local", 12),
+    5683: b"\x40\x01\x43\x56\xbb.well-known\x04core",
+    11211: b"\x00\x00\x00\x00\x00\x01\x00\x00version\r\n",
+    27015: b"\xff\xff\xff\xffTSource Engine Query\x00",
+}
+
+UDP_SERVICES: dict[int, str] = {
+    53: "DNS", 67: "DHCP", 69: "TFTP", 111: "rpcbind", 123: "NTP",
+    137: "NetBIOS name service", 161: "SNMP", 500: "IKE", 520: "RIP",
+    623: "IPMI", 1194: "OpenVPN", 1434: "MSSQL browser", 1900: "SSDP / UPnP",
+    3702: "WS-Discovery", 4500: "IPsec NAT-T", 5060: "SIP", 5353: "mDNS",
+    5683: "CoAP", 11211: "Memcached", 27015: "Source engine",
+}
+
+RISKY_UDP: dict[int, tuple[Severity, str]] = {
+    69: (Severity.MEDIUM, "TFTP has no authentication at all"),
+    111: (Severity.MEDIUM, "rpcbind enumerates RPC services for an attacker"),
+    123: (Severity.LOW, "An NTP daemon that answers the internet can be abused "
+                        "for reflection if monlist or mode 6 queries are enabled"),
+    137: (Severity.HIGH, "NetBIOS name service discloses host and domain names"),
+    161: (Severity.HIGH, "The SNMP agent answered a request using the default "
+                         "community string 'public'"),
+    520: (Severity.LOW, "RIP answers routing requests from the internet"),
+    623: (Severity.HIGH, "IPMI gives out-of-band control of the hardware"),
+    1434: (Severity.MEDIUM, "The SQL Server browser discloses instance names and ports"),
+    1900: (Severity.MEDIUM, "SSDP answers from the internet — UPnP is exposed and "
+                            "the host can be used for reflection"),
+    5353: (Severity.LOW, "mDNS answers unicast queries from the internet"),
+    5683: (Severity.LOW, "CoAP answers from the internet and can be used for reflection"),
+    11211: (Severity.HIGH, "Memcached answers over UDP — unauthenticated and a "
+                           "very large amplification factor"),
+}
+
+# How to look at a service by hand once the port is known to be open.
+VERIFY_TCP: dict[int, str] = {
+    23: "telnet {host} 23",
+    111: "rpcinfo -p {host}",
+    445: "smbclient -L //{host} -N",
+    873: "rsync {host}::",
+    2049: "showmount -e {host}",
+    2375: "curl -s http://{host}:2375/version",
+    2379: "curl -s http://{host}:2379/version",
+    3306: "nmap -Pn -p 3306 --script mysql-info {host}",
+    3389: "nmap -Pn -p 3389 --script rdp-enum-encryption {host}",
+    5432: "pg_isready -h {host} -p 5432",
+    5601: "curl -sI http://{host}:5601/app/kibana",
+    5900: "nmap -Pn -p 5900 --script vnc-info {host}",
+    5984: "curl -s http://{host}:5984/_all_dbs",
+    6379: "redis-cli -h {host} -p 6379 INFO server",
+    6443: "curl -sk https://{host}:6443/version",
+    8009: "nmap -Pn -p 8009 --script ajp-headers {host}",
+    8500: "curl -s http://{host}:8500/v1/agent/self",
+    9200: "curl -s http://{host}:9200/_cat/indices?v",
+    10000: "curl -skI https://{host}:10000/",
+    11211: "printf 'stats\\r\\n' | nc -w 3 {host} 11211",
+    15672: "curl -sI http://{host}:15672/",
+    27017: "nmap -Pn -p 27017 --script mongodb-info {host}",
+    50070: "curl -sI http://{host}:50070/",
+}
+
+VERIFY_UDP: dict[int, str] = {
+    69: "nmap -Pn -sU -p 69 --script tftp-enum {host}",
+    111: "rpcinfo -p {host}",
+    123: "ntpq -c rv {host}",
+    137: "nmblookup -A {host}",
+    161: "snmpwalk -v2c -c public {host} 1.3.6.1.2.1.1",
+    623: "nmap -Pn -sU -p 623 --script ipmi-version {host}",
+    1434: "nmap -Pn -sU -p 1434 --script ms-sql-info {host}",
+    1900: "nmap -Pn -sU -p 1900 --script upnp-info {host}",
+    5353: "dig @{host} -p 5353 _services._dns-sd._udp.local PTR",
+    11211: "nmap -Pn -sU -p 11211 --script memcached-info {host}",
+}
+
+
+def label(port: int, proto: str = "tcp") -> str:
+    """Human name for a port: our own table first, then the IANA registry."""
+    table = SERVICES if proto == "tcp" else UDP_SERVICES
+    return table.get(port) or service_name(port, proto)
+
+
+def host_cap(port_count: int, deep: bool) -> int:
+    """How many hosts to scan. The wider the sweep, the fewer hosts get it."""
+    if port_count > 5000:
+        return 10 if deep else 3
+    if port_count > 200:
+        return 60 if deep else 20
+    return 200 if deep else 40
+
+
+def _socket_budget(wanted: int) -> int:
+    """Concurrent sockets we can open without running out of descriptors."""
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard == resource.RLIM_INFINITY or hard > 8192:
+            hard = 8192
+        if soft < hard:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+            soft = hard
+    except (ValueError, OSError):
+        soft = 1024
+    return max(20, min(wanted, soft - 200))
+
+
+def select_targets(ctx: Context, port_count: int, key: str = "ports") -> list[Subdomain]:
+    """One host per unique address, capped according to the size of the sweep."""
     seen_ips: set[str] = set()
     targets: list[Subdomain] = []
-    for entry in res.hosts_resolved():
+    for entry in ctx.result.hosts_resolved():
         first_ip = entry.ips[0]
         if first_ip in seen_ips:
             continue
         seen_ips.add(first_ip)
         targets.append(entry)
 
+    limit = host_cap(port_count, ctx.cfg.deep)
+    if len(targets) > limit:
+        # The apex first, then hosts that answered HTTP — they are known alive.
+        targets.sort(key=lambda e: (e.host != ctx.target, not e.alive, e.host))
+        ctx.progress.note(
+            key, f"scanning {limit} of {len(targets)} unique hosts"
+                 + ("" if ctx.cfg.deep else " (--deep raises this)"))
+        targets = targets[:limit]
+    return targets
+
+
+async def _sweep(ctx: Context, jobs: Iterator, workers: int, probe) -> None:
+    """Run probe(job) over a lazy stream of jobs with a fixed worker pool.
+
+    A full-range scan of several hosts is hundreds of thousands of probes;
+    creating a task for each up front would hold them all in memory at once.
+    """
+    async def worker() -> None:
+        for job in jobs:
+            if ctx.cancelled():
+                return
+            await probe(*job)
+            ctx.progress.advance("ports")
+
+    await asyncio.gather(*(worker() for _ in range(workers)))
+
+
+def _steps(host: str, port: int, proto: str) -> list[str]:
+    if proto == "udp":
+        steps = [f"Confirm the port answers: nmap -Pn -sU -sV -p {port} {host}"]
+        command = VERIFY_UDP.get(port)
+    else:
+        steps = [f"Confirm the port is open: nmap -Pn -sV -p {port} {host}  "
+                 f"(or: nc -vz {host} {port})"]
+        command = VERIFY_TCP.get(port)
+    if command:
+        steps.append("Query the service without credentials: " + command.format(host=host))
+    steps.append("Run the check from an external network. A port that is open "
+                 "from inside the organisation is not this finding.")
+    return steps
+
+
+async def run(ctx: Context) -> None:
+    res = ctx.result
+    cfg = ctx.cfg
+    key = "ports"
+
+    tcp_ports: Sequence[int] = cfg.ports if cfg.scan_tcp else []
+    udp_ports: Sequence[int] = cfg.udp_ports if cfg.scan_udp else []
+    if len(udp_ports) > 1100:
+        # A blind 65535-port UDP sweep is hours of silence: closed ports are
+        # rate-limited by the target's ICMP and open ones need the right
+        # request. Keep to the ports that are actually seen open in practice.
+        from core.ports import UDP_PROFILES
+        udp_ports = UDP_PROFILES["top1000"]
+        ctx.progress.note(key, "UDP sweep limited to the top 1000 ports — "
+                               "select the nmap tool for the full UDP range")
+
+    targets = select_targets(ctx, max(len(tcp_ports), len(udp_ports)), key)
     if not targets:
         ctx.progress.note(key, "no resolved hosts to scan")
         return
 
-    max_hosts = 40 if not ctx.cfg.deep else 200
-    if len(targets) > max_hosts:
-        # Prefer hosts that answered HTTP — they are known to be alive.
-        targets.sort(key=lambda e: (not e.alive, e.host))
-        ctx.progress.note(
-            key, f"scanning {max_hosts} of {len(targets)} unique hosts (--deep raises this)"
-        )
-        targets = targets[:max_hosts]
-
-    total = len(targets) * len(ports)
-    ctx.progress.task(key, f"Scanning {len(ports)} ports on {len(targets)} hosts", total=total)
-
-    sem = asyncio.Semaphore(max(50, ctx.cfg.concurrency * 4))
-    timeout = min(ctx.cfg.timeout, 3.0)
     open_map: dict[str, list[dict]] = {}
+    wide = len(tcp_ports) > 200
 
-    async def scan(entry: Subdomain, port: int) -> None:
-        if ctx.cancelled():
-            ctx.progress.advance(key)
-            return
-        async with sem:
-            is_open = await tcp_open(entry.host, port, timeout=timeout)
-        ctx.progress.advance(key)
-        if not is_open:
-            return
+    # ── TCP ───────────────────────────────────────────────────────────────
+    if tcp_ports:
+        total = len(targets) * len(tcp_ports)
+        ctx.progress.task(
+            key, f"Scanning {len(tcp_ports)} TCP ports on {len(targets)} host(s)",
+            total=total)
+        workers = _socket_budget(1000 if wide else max(50, cfg.concurrency * 4))
+        timeout = min(cfg.timeout, 1.5 if wide else 3.0)
 
-        entry.ports.append(port)
-        record = {"port": port, "service": SERVICES.get(port, "unknown"), "banner": ""}
-        if port in BANNER_PORTS:
-            record["banner"] = shuddhi.sanitize(
-                await grab_banner(entry.host, port, timeout=timeout), max_len=160
-            )
-        open_map.setdefault(entry.host, []).append(record)
-        label = f"{entry.host}:{port} ({record['service']})"
-        ctx.progress.hit(key, label)
+        async def tcp(entry: Subdomain, port: int) -> None:
+            if not await tcp_open(entry.host, port, timeout=timeout):
+                return
+            entry.ports.append(port)
+            record = {"port": port, "proto": "tcp", "service": label(port),
+                      "banner": "", "version": ""}
+            if port in BANNER_PORTS or port not in SERVICES:
+                record["banner"] = shuddhi.sanitize(
+                    await grab_banner(entry.host, port, timeout=min(timeout, 2.0)),
+                    max_len=160)
+            open_map.setdefault(entry.host, []).append(record)
+            ctx.progress.hit(key, f"{entry.host}:{port}/tcp ({record['service']})")
 
-    await asyncio.gather(*(scan(e, p) for e in targets for p in ports))
+        # Port-major order, so no single host takes a burst of connections.
+        await _sweep(ctx, ((e, p) for p in tcp_ports for e in targets), workers, tcp)
+
+    # ── UDP ───────────────────────────────────────────────────────────────
+    if udp_ports and not ctx.cancelled():
+        total = len(targets) * len(udp_ports)
+        ctx.progress.task(
+            key, f"Probing {len(udp_ports)} UDP ports on {len(targets)} host(s)",
+            total=total)
+        workers = _socket_budget(max(50, cfg.concurrency * 2))
+        timeout = min(cfg.timeout, 2.5)
+
+        async def udp(entry: Subdomain, port: int) -> None:
+            state, reply = await udp_probe(
+                entry.host, port, UDP_PAYLOADS.get(port, b"\x00"), timeout=timeout)
+            if state != "open":
+                return
+            entry.udp_ports.append(port)
+            text = reply[:120].decode("utf-8", "replace")
+            printable = sum(c.isprintable() for c in text) >= len(text) * 0.8
+            record = {"port": port, "proto": "udp", "service": label(port, "udp"),
+                      "banner": shuddhi.sanitize(text, max_len=120) if printable
+                                else f"{len(reply)}-byte reply: {reply[:24].hex()}",
+                      "version": ""}
+            open_map.setdefault(entry.host, []).append(record)
+            ctx.progress.hit(key, f"{entry.host}:{port}/udp ({record['service']})")
+
+        await _sweep(ctx, ((e, p) for p in udp_ports for e in targets), workers, udp)
 
     for entry in targets:
         entry.ports.sort()
+        entry.udp_ports.sort()
 
-    res.infra["open_ports"] = {h: sorted(v, key=lambda r: r["port"]) for h, v in open_map.items()}
+    res.infra["open_ports"] = {
+        h: sorted(v, key=lambda r: (r["proto"], r["port"])) for h, v in open_map.items()
+    }
+    res.infra["port_scan"] = {
+        "hosts": [e.host for e in targets],
+        "tcp_ports": len(tcp_ports),
+        "udp_ports": len(udp_ports),
+        "profile": cfg.ports_profile,
+        "protocol": cfg.protocol,
+    }
 
-    # Group risky findings by port so one finding covers every affected host.
-    by_port: dict[int, list[str]] = {}
+    report_exposures(ctx, open_map)
+
+    total_open = sum(len(v) for v in open_map.values())
+    tcp_open_count = sum(1 for v in open_map.values() for r in v if r["proto"] == "tcp")
+    risky = sum(1 for f in res.findings if f.chakra == "ABHIMANYU")
+    ctx.progress.chakra_done(
+        key, f"{total_open} open port(s) across {len(open_map)} host(s) "
+             f"({tcp_open_count} tcp, {total_open - tcp_open_count} udp) · {risky} risky")
+
+
+def report_exposures(ctx: Context, open_map: dict[str, list[dict]], tool: str = "") -> None:
+    """One finding per risky port, covering every host it is open on.
+
+    Shared with the nmap integration, which reports what it finds the same
+    way so the two never describe one exposure in two different shapes.
+    """
+    by_port: dict[tuple[str, int], list[tuple[str, dict]]] = {}
     for host, records in open_map.items():
         for record in records:
-            by_port.setdefault(record["port"], []).append(host)
+            by_port.setdefault((record.get("proto", "tcp"), record["port"]), []).append(
+                (host, record))
 
-    for port, hosts in sorted(by_port.items()):
-        if port not in RISKY_PORTS:
+    for (proto, port), hits in sorted(by_port.items()):
+        table = RISKY_PORTS if proto == "tcp" else RISKY_UDP
+        if port not in table:
             continue
-        severity, reason = RISKY_PORTS[port]
-        service = SERVICES.get(port, "unknown")
-        banners = [
-            r["banner"] for h in hosts
-            for r in open_map.get(h, []) if r["port"] == port and r["banner"]
-        ]
-        res.report(
+        severity, reason = table[port]
+        service = label(port, proto)
+        hosts = [h for h, _ in hits]
+        first_host, first = hits[0]
+        observed = first.get("version") or first.get("banner")
+        if proto == "tcp":
+            proof = f"TCP handshake completed with {first_host}:{port}"
+        else:
+            proof = f"{first_host} answered a {service} request on UDP port {port}"
+        if observed:
+            proof += f" — service responded: {observed}"
+
+        ctx.result.report(
             severity,
-            f"{service} exposed on port {port}",
-            asset=hosts[0] if len(hosts) == 1 else f"{len(hosts)} hosts",
-            detail=f"{reason}. Port {port}/tcp accepted a connection on "
-                   f"{len(hosts)} host(s): {', '.join(hosts[:10])}"
-                   + (" and others." if len(hosts) > 10 else "."),
-            evidence=(banners[0] if banners else f"TCP connect to {hosts[0]}:{port} succeeded"),
+            f"{service} exposed on port {port}/{proto}",
+            asset=first_host if len(hosts) == 1 else f"{len(hosts)} hosts",
+            location=f"{first_host}:{port}/{proto}"
+                     + (f" and {len(hosts) - 1} more" if len(hosts) > 1 else ""),
+            detail=f"Port {port}/{proto} ({service}) is reachable from the internet "
+                   f"on {len(hosts)} host(s). This service is meant for internal "
+                   "use and is not normally published.",
+            impact=reason + ".",
+            evidence=proof,
+            affected=[f"{h}:{port}/{proto}"
+                      + (f" — {r.get('version') or r.get('banner')}"
+                         if (r.get("version") or r.get("banner")) else "")
+                      for h, r in hits[:50]],
+            steps=_steps(first_host, port, proto),
             chakra="ABHIMANYU",
+            tool=tool,
             remediation="Restrict the port to the networks that need it, or put "
                         "it behind a VPN. Confirm authentication is enabled "
                         "regardless of network position.",
         )
-
-    total_open = sum(len(v) for v in open_map.values())
-    risky = sum(1 for p in by_port if p in RISKY_PORTS)
-    ctx.progress.chakra_done(
-        key, f"{total_open} open port(s) across {len(open_map)} host(s) · {risky} risky"
-    )

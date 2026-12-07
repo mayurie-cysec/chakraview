@@ -50,8 +50,17 @@
     if (enrol && enrol.secret) {
       $("enrol").hidden = false;
       $("enrol-secret").textContent = enrol.secret;
+      /* The server draws the code and sends it as a data: URI. Only that
+         scheme is accepted, so nothing here can make the page fetch a URL. */
+      if (typeof enrol.qr === "string" &&
+          enrol.qr.indexOf("data:image/svg+xml;base64,") === 0) {
+        $("enrol-qr").src = enrol.qr;
+        $("enrol-qr-box").hidden = false;
+      } else {
+        $("enrol-manual").open = true;
+      }
       $("totp-sub").textContent =
-        "Add the key below to an authenticator app, then enter the code it shows.";
+        "Scan the code below with an authenticator app, then enter the code it shows.";
     }
     $("code").focus();
   }

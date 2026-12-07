@@ -55,6 +55,15 @@ dashboard all read that list.
 - **Report findings, not text.** `ctx.result.report(severity, title, ...)`
   with `detail`, `evidence` and `remediation` filled in. A finding without
   evidence is not actionable.
+- **Say where, and how to check it.** Pass `location=` (the exact URL,
+  `host:port/proto`, DNS record or commit — not just the domain) and
+  `steps=[...]`, the manual steps a reader would follow to confirm the
+  finding, written as `"What to do: exact command"`. Use `affected=[...]`
+  when one finding covers many items and `impact=` for why it matters.
+- **External tools live in `core/tools.py`.** A tool is a `Tool` entry plus a
+  runner that executes the binary without a shell, parses its machine-readable
+  output and reports through the same `result.report()`. Tool output is
+  attacker-influenced: sanitize it like any other external string.
 - **Respect the limits.** `ctx.cfg` carries `concurrency`,
   `max_probe_hosts`, `timeout` and `deep`. Honour them.
 - **Add a passive source rather than a louder active one** where the same

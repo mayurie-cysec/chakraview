@@ -163,6 +163,9 @@ async def _probe_host(ctx: Context, entry: Subdomain) -> None:
                        "instead of a page, disclosing filenames that were "
                        "never meant to be discoverable.",
                 evidence=_extract_title(body) or "Index of /",
+                location=entry.url,
+                steps=[f"curl -sk {entry.url} | grep -i 'index of'",
+                       "Open the URL in a browser: a list of files is shown instead of a page."],
                 chakra="ARJUNA",
                 remediation="Disable automatic directory indexes "
                             "(Options -Indexes, or autoindex off).",
@@ -192,6 +195,13 @@ async def _check_cors(ctx: Context, entry: Subdomain) -> None:
             evidence=f"Origin: {probe_origin} → Access-Control-Allow-Origin: "
                      f"{shuddhi.sanitize(allow_origin, max_len=120)}; "
                      "Access-Control-Allow-Credentials: true",
+            location=entry.url,
+            steps=[f"curl -sk -i -H 'Origin: https://evil.example' {entry.url} "
+                   "| grep -i '^access-control'",
+                   "Access-Control-Allow-Origin: https://evil.example together with "
+                   "Access-Control-Allow-Credentials: true confirms it.",
+                   "For impact, repeat against an authenticated endpoint that "
+                   "returns user data."],
             chakra="ARJUNA",
             remediation="Validate Origin against an allowlist and never combine "
                         "a reflected origin with credentialed responses.",
@@ -207,6 +217,9 @@ async def _check_cors(ctx: Context, entry: Subdomain) -> None:
                    "sharing is broken and the configuration signals that the "
                    "policy was never tested.",
             evidence="Access-Control-Allow-Origin: * with credentials: true",
+            location=entry.url,
+            steps=[f"curl -sk -i -H 'Origin: https://evil.example' {entry.url} "
+                   "| grep -i '^access-control'"],
             chakra="ARJUNA",
             remediation="Name the permitted origins explicitly.",
         )
@@ -232,10 +245,13 @@ def _check_headers(ctx: Context, entry: Subdomain, resp) -> None:
             Severity.LOW,
             f"{len(missing)} security headers missing",
             asset=entry.url,
-            detail="The response omits several headers that browsers use as "
-                   "defence in depth: "
-                   + "; ".join(f"{h} ({SECURITY_HEADERS[h]})" for h in missing),
-            evidence=", ".join(missing),
+            detail=f"The response from {entry.url} omits {len(missing)} headers "
+                   "that browsers use as defence in depth.",
+            evidence="Absent from the response: " + ", ".join(missing),
+            location=entry.url,
+            affected=[f"{h} — {SECURITY_HEADERS[h]}" for h in missing],
+            steps=[f"curl -sk -I {entry.url}",
+                   "Confirm the headers listed under Affected are absent."],
             chakra="ARJUNA",
             remediation="Set the missing headers at the edge so every response "
                         "carries them.",
@@ -256,6 +272,10 @@ def _check_headers(ctx: Context, entry: Subdomain, resp) -> None:
             detail="Cookies missing HttpOnly are readable by injected script, "
                    "and cookies missing Secure can be sent over plain HTTP.",
             evidence=", ".join(shuddhi.sanitize(c, max_len=60) for c in insecure[:5]),
+            location=entry.url,
+            affected=[shuddhi.sanitize(c, max_len=60) for c in insecure[:20]],
+            steps=[f"curl -sk -I {entry.url} | grep -i '^set-cookie'",
+                   "Confirm the listed cookies lack HttpOnly or Secure."],
             chakra="ARJUNA",
             remediation="Set HttpOnly, Secure and an appropriate SameSite on "
                         "every session cookie.",
@@ -292,6 +312,9 @@ async def _check_quick_wins(ctx: Context, entry: Subdomain) -> None:
                    "source history, credentials or internal configuration "
                    "directly to anyone who requests them.",
             evidence=shuddhi.sanitize(body[:200].replace("\n", " "), max_len=200),
+            location=url,
+            steps=[f"curl -sk -i '{url}'",
+                   "HTTP 200 with the real file contents, not an error page, confirms it."],
             chakra="ARJUNA",
             remediation=f"Block {path} at the web server or remove it from the "
                         "deployed document root.",
@@ -367,6 +390,9 @@ async def run(ctx: Context) -> None:
                    "authorisation testing, because something is deliberately "
                    "being protected there.",
             evidence=", ".join(f"{e.host} [{e.status}]" for e in gated[:15]),
+            location=gated[0].url or gated[0].host,
+            affected=[f"{e.url or e.host} — HTTP {e.status}" for e in gated[:150]],
+            steps=["curl -sk -o /dev/null -w '%{http_code}\\n' <url>"],
             chakra="ARJUNA",
         )
 
@@ -380,6 +406,10 @@ async def run(ctx: Context) -> None:
                    "unconfigured virtual host or a crashing application. Error "
                    "pages frequently include stack traces and internal paths.",
             evidence=", ".join(f"{e.host} [{e.status}]" for e in broken[:15]),
+            location=broken[0].url or broken[0].host,
+            affected=[f"{e.url or e.host} — HTTP {e.status}" for e in broken[:150]],
+            steps=["curl -sk -i <url>",
+                   "Read the body for stack traces, file paths and version strings."],
             chakra="ARJUNA",
         )
 

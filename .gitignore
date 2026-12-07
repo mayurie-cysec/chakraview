@@ -35,3 +35,7 @@ env/
 .idea/
 .vscode/
 *.swp
+
+# Reports in every format
+chakraview_*.pdf
+chakraview_*.xlsx

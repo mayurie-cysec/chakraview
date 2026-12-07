@@ -19,6 +19,7 @@
   var FAST_SET = ["infra", "dns", "subs", "http", "takeover"];
 
   var chakras = [];
+  var tools = [];
   var state = { id: null, source: null, running: false, summary: null,
               filter: "all", lastSeq: 0, resumed: false };
 
@@ -44,7 +45,9 @@
     return CV.api("/api/chakras")
       .then(function (data) {
         chakras = data.chakras || [];
+        tools = data.tools || [];
         renderPicks();
+        renderTools();
         renderRunList();
       })
       .catch(function () {
@@ -74,6 +77,108 @@
       label.title = chakra.sub;
       host.appendChild(label);
     });
+  }
+
+  /* One checkbox per external tool. A tool that is not installed on the
+     server is listed, so the operator knows it exists, but cannot be ticked. */
+  function renderTools() {
+    var host = $("tool-picks");
+    host.textContent = "";
+    tools.forEach(function (tool) {
+      var label = document.createElement("label");
+      label.className = "check" + (tool.installed ? "" : " off");
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.name = "tool";
+      box.value = tool.key;
+      box.disabled = !tool.installed;
+      box.dataset.active = tool.active ? "1" : "";
+      label.appendChild(box);
+
+      var text = document.createElement("span");
+      var name = document.createElement("span");
+      name.className = "tname";
+      name.textContent = tool.name;
+      var cat = document.createElement("span");
+      cat.className = "tcat";
+      cat.textContent = tool.category + (tool.active ? "" : " · passive");
+      var sum = document.createElement("span");
+      sum.className = "tsum";
+      sum.textContent = tool.installed
+        ? tool.summary + ". Runs with " + titleCase(tool.chakra) + "."
+        : "Not installed on this server — " + tool.install;
+      text.appendChild(name);
+      text.appendChild(cat);
+      text.appendChild(sum);
+      label.appendChild(text);
+      host.appendChild(label);
+    });
+    if (!tools.length) {
+      var none = document.createElement("p");
+      none.className = "hint";
+      none.textContent = "No tool integrations are available.";
+      host.appendChild(none);
+    }
+    syncPassive();
+  }
+
+  function titleCase(word) {
+    word = String(word || "");
+    return word.charAt(0) + word.slice(1).toLowerCase();
+  }
+
+  function pickedTools() {
+    var boxes = document.querySelectorAll('input[name="tool"]');
+    var keys = [];
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked && !boxes[i].disabled) keys.push(boxes[i].value);
+    }
+    return keys;
+  }
+
+  /* Passive mode sends nothing to the target, so the active chakras and the
+     active tools are switched off rather than silently dropped by the server. */
+  function syncPassive() {
+    var passive = $("passive").checked;
+    var active = ["subs", "http", "takeover", "ports", "js"];
+    var boxes = document.querySelectorAll('input[name="chakra"]');
+    for (var i = 0; i < boxes.length; i++) {
+      if (active.indexOf(boxes[i].value) !== -1) {
+        boxes[i].disabled = passive;
+        boxes[i].parentElement.style.opacity = passive ? ".45" : "1";
+      }
+    }
+    var toolBoxes = document.querySelectorAll('input[name="tool"]');
+    for (var j = 0; j < toolBoxes.length; j++) {
+      var installed = !toolBoxes[j].parentElement.classList.contains("off");
+      if (installed && toolBoxes[j].dataset.active) {
+        toolBoxes[j].disabled = passive;
+        if (passive) toolBoxes[j].checked = false;
+        toolBoxes[j].parentElement.style.opacity = passive ? ".45" : "1";
+      }
+    }
+  }
+
+  var PORT_HINTS = {
+    top10: "The ten services most often exposed.",
+    top25: "A quick sweep of the common services.",
+    top100: "The hundred ports that matter on an external assessment.",
+    top1000: "The 1000 most frequently open ports. Scans up to 20 hosts.",
+    all: "Every port, 1 to 65535. Thorough and slow: limited to 3 hosts " +
+         "(10 with Deep), the target itself first.",
+    custom: "Your own ports and ranges."
+  };
+
+  function syncPorts() {
+    var profile = $("ports").value;
+    show($("custom-ports-field"), profile === "custom");
+    var hint = PORT_HINTS[profile] || "";
+    var protocol = $("protocol").value;
+    if (protocol !== "tcp") {
+      hint += " UDP ports are reported open only when the service answers" +
+        (profile === "all" ? "; the UDP sweep covers the top 1000 unless nmap is selected." : ".");
+    }
+    $("ports-hint").textContent = hint;
   }
 
   function renderRunList() {
@@ -323,6 +428,7 @@
     renderFilters(summary);
     renderFindings(summary.findings || []);
     renderHosts(summary.hosts || []);
+    renderPorts(summary.ports || []);
     renderTakeover(summary.takeover || []);
     renderRunDetail(summary);
     renderDownloads(reports);
@@ -377,57 +483,120 @@
       return;
     }
 
-    shown.forEach(function (f) {
-      var level = String(f.severity).toLowerCase();
-      var card = document.createElement("article");
-      card.className = "find " + level;
+    shown.forEach(function (f) { host.appendChild(findingCard(f)); });
+  }
 
-      var badge = document.createElement("span");
-      badge.className = "sev " + level;
-      badge.textContent = f.severity;
-      card.appendChild(badge);
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
 
-      var title = document.createElement("h3");
-      title.textContent = f.title;
-      card.appendChild(title);
+  /* A reproduction step is a plain string. When it carries a command, set
+     the command apart so it can be read and copied on its own. */
+  var COMMAND = new RegExp(
+    "^(?:([^:]{3,90}):\\s+)?((?:curl|dig|nmap|nc|openssl|sslscan|nuclei|nikto|ffuf|" +
+    "whatweb|wafw00f|theHarvester|python3|export|for|redis-cli|snmpwalk|ntpq|" +
+    "nmblookup|rpcinfo|smbclient|showmount|rsync|telnet|pg_isready|printf|grep)\\s[\\s\\S]+)$");
 
-      var dl = document.createElement("dl");
-      function pair(term, value, cls) {
-        if (!value) return;
-        var dt = document.createElement("dt");
-        dt.textContent = term;
-        var dd = document.createElement("dd");
-        if (cls) dd.className = cls;
-        dd.textContent = value;
-        dl.appendChild(dt);
-        dl.appendChild(dd);
-      }
-      pair("Chakra", f.chakra);
-      pair("Asset", f.asset);
-      pair("Detail", f.detail);
-      pair("Evidence", f.evidence, "ev");
-      pair("Remediation", f.remediation, "fix");
+  function stepNode(step) {
+    var li = document.createElement("li");
+    var match = COMMAND.exec(String(step).trim());
+    if (!match) { li.textContent = step; return li; }
+    var parts = match[2].split("  — ");
+    if (match[1]) li.appendChild(document.createTextNode(match[1] + ":"));
+    li.appendChild(el("span", "cmd", parts[0].trim()));
+    if (parts.length > 1) li.appendChild(el("span", "note", parts.slice(1).join(" — ").trim()));
+    return li;
+  }
 
-      if (f.references && f.references.length) {
-        var dt = document.createElement("dt");
-        dt.textContent = "References";
-        var dd = document.createElement("dd");
-        f.references.slice(0, 3).forEach(function (ref, index) {
-          if (!/^https?:\/\//.test(ref)) return;
-          if (index) dd.appendChild(document.createTextNode(" · "));
-          var link = document.createElement("a");
-          link.href = ref;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer nofollow";
-          link.textContent = ref.replace(/^https?:\/\//, "").slice(0, 60);
-          dd.appendChild(link);
+  function findingCard(f) {
+    var level = String(f.severity).toLowerCase();
+    var card = el("article", "find " + level);
+
+    var head = el("div", "find-head");
+    if (f.id) head.appendChild(el("span", "fid", f.id));
+    head.appendChild(el("span", "sev " + level, f.severity));
+    head.appendChild(el("h3", null, f.title));
+    card.appendChild(head);
+
+    var where = el("dl", "find-where");
+    function fact(term, value, plain) {
+      if (!value) return;
+      var box = document.createElement("div");
+      box.appendChild(el("dt", null, term));
+      box.appendChild(el("dd", plain ? "plain" : null, value));
+      where.appendChild(box);
+    }
+    fact("Location", f.location || f.asset);
+    fact("Asset", f.asset, true);
+    fact("Found by", f.tool ? f.tool + " (via " + titleCase(f.chakra) + ")"
+                            : titleCase(f.chakra), true);
+    card.appendChild(where);
+
+    var body = el("div", "find-body");
+    function block(title, text, cls) {
+      if (!text) return;
+      body.appendChild(el("h4", null, title));
+      body.appendChild(el(cls ? "div" : "p", cls || null, text));
+    }
+    block("Description", f.detail);
+    block("Impact", f.impact);
+    block("Evidence", f.evidence, "ev");
+
+    var affected = f.affected || [];
+    if (affected.length) {
+      body.appendChild(el("h4", null, "Affected (" + affected.length + ")"));
+      var list = el("ul", "find-items");
+      var LIMIT = 8;
+      affected.forEach(function (item, index) {
+        var li = el("li", null, item);
+        if (index >= LIMIT) li.hidden = true;
+        list.appendChild(li);
+      });
+      body.appendChild(list);
+      if (affected.length > LIMIT) {
+        var more = el("button", "find-more", "Show " + (affected.length - LIMIT) + " more");
+        more.type = "button";
+        more.addEventListener("click", function () {
+          for (var i = 0; i < list.children.length; i++) list.children[i].hidden = false;
+          more.remove();
         });
-        if (dd.childNodes.length) { dl.appendChild(dt); dl.appendChild(dd); }
+        body.appendChild(more);
       }
+    }
 
-      card.appendChild(dl);
-      host.appendChild(card);
-    });
+    var steps = f.steps || [];
+    if (steps.length) {
+      body.appendChild(el("h4", null, "Steps to reproduce"));
+      var ol = el("ol", "find-steps");
+      steps.forEach(function (step) { ol.appendChild(stepNode(step)); });
+      body.appendChild(ol);
+    }
+
+    block("Remediation", f.remediation, "fix");
+
+    var refs = (f.references || []).filter(function (ref) {
+      return /^https?:\/\//.test(ref);
+    }).slice(0, 5);
+    if (refs.length) {
+      body.appendChild(el("h4", null, "References"));
+      var para = document.createElement("p");
+      refs.forEach(function (ref, index) {
+        if (index) para.appendChild(document.createTextNode(" · "));
+        var link = document.createElement("a");
+        link.href = ref;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer nofollow";
+        link.textContent = ref.replace(/^https?:\/\//, "").slice(0, 70);
+        para.appendChild(link);
+      });
+      body.appendChild(para);
+    }
+
+    card.appendChild(body);
+    return card;
   }
 
   function table(headers, rows) {
@@ -502,9 +671,28 @@
           (h.ips || []).join(", ") || "—",
           h.title || "—",
           (h.tech || []).join(", ") || "—",
-          (h.ports || []).join(", ") || "—",
+          (h.ports || []).concat((h.udp_ports || []).map(function (p) {
+            return p + "/udp";
+          })).join(", ") || "—",
           (h.sources || []).join(", ")
         ];
+      })
+    ));
+  }
+
+  function renderPorts(rows) {
+    var host = $("ports-table");
+    host.textContent = "";
+    if (!rows.length) {
+      var none = el("p", null, "No open ports recorded.");
+      none.style.cssText = "color:var(--faint);padding:16px";
+      host.appendChild(none);
+      return;
+    }
+    host.appendChild(table(
+      ["Host", "Port", "Service", "Version / banner"],
+      rows.map(function (r) {
+        return [r.host, r.port + "/" + r.proto, r.service || "—", r.detail || "—"];
       })
     ));
   }
@@ -558,6 +746,23 @@
     var techs = Object.keys(summary.technologies || {}).map(function (name) {
       return name + " ×" + summary.technologies[name];
     });
+    var ran = summary.tools || [];
+    if (ran.length) {
+      var head = document.createElement("h3");
+      head.style.cssText = "font-size:12px;letter-spacing:.12em;" +
+        "text-transform:uppercase;color:var(--saffron);margin:18px 0 9px";
+      head.textContent = "External tools";
+      host.appendChild(head);
+      var wrap = el("div", "scroll");
+      wrap.appendChild(table(
+        ["Tool", "Status", "Time", "Command", "Result"],
+        ran.map(function (t) {
+          var cmd = el("code", null, t.command || "—");
+          return [t.name, t.status, (t.seconds || 0) + "s", cmd, t.summary || "—"];
+        })
+      ));
+      host.appendChild(wrap);
+    }
     block("Technologies identified", techs);
     block("Skipped chakras", summary.skipped || []);
     block("Errors", summary.errors || [], "var(--sev-high)");
@@ -585,7 +790,7 @@
       var link = document.createElement("a");
       link.className = "btn btn-ghost btn-sm";
       link.href = "/api/report/" + encodeURIComponent(reports[fmt]);
-      link.textContent = fmt.toUpperCase();
+      link.textContent = fmt === "xlsx" ? "Excel" : fmt.toUpperCase();
       link.setAttribute("download", reports[fmt]);
       host.appendChild(link);
     });
@@ -697,8 +902,14 @@
       return;
     }
     var keys = picked();
-    if (!keys.length) {
-      message("Select at least one chakra.", "error");
+    var toolKeys = pickedTools();
+    if (!keys.length && !toolKeys.length) {
+      message("Select at least one chakra or tool.", "error");
+      return;
+    }
+    if ($("ports").value === "custom" && !$("custom-ports").value.trim()) {
+      message("Enter the ports to scan, for example 22,80,8000-8100.", "error");
+      $("custom-ports").focus();
       return;
     }
 
@@ -722,9 +933,15 @@
       body: {
         domain: domain,
         only: keys.length === chakras.length ? [] : keys,
+        /* No chakra ticked means tools only: say so explicitly, because an
+           empty "only" means every chakra. */
+        skip: keys.length ? [] : chakras.map(function (c) { return c.key; }),
         passive_only: $("passive").checked,
         deep: $("deep").checked,
         ports: $("ports").value,
+        custom_ports: $("custom-ports").value.trim(),
+        protocol: $("protocol").value,
+        tools: toolKeys,
         concurrency: parseInt($("concurrency").value, 10) || 50,
         formats: formats()
       }
@@ -782,6 +999,7 @@
           setPicks(FAST_SET);
           $("passive").checked = false;
         }
+        syncPassive();
       });
     }
   }
@@ -796,18 +1014,23 @@
     tabs();
     pickButtons();
 
-    /* Passive mode and the active chakras are mutually exclusive — reflect
-       that in the UI instead of letting the server silently drop them. */
-    $("passive").addEventListener("change", function () {
-      var active = ["subs", "http", "takeover", "ports", "js"];
-      var boxes = document.querySelectorAll('input[name="chakra"]');
-      for (var i = 0; i < boxes.length; i++) {
-        if (active.indexOf(boxes[i].value) !== -1) {
-          boxes[i].disabled = $("passive").checked;
-          boxes[i].parentElement.style.opacity = $("passive").checked ? ".45" : "1";
+    /* Passive mode and the active chakras and tools are mutually exclusive —
+       reflect that in the UI instead of letting the server silently drop them. */
+    $("passive").addEventListener("change", syncPassive);
+    $("ports").addEventListener("change", syncPorts);
+    $("protocol").addEventListener("change", syncPorts);
+    syncPorts();
+
+    var toolButtons = document.querySelectorAll("[data-tools]");
+    for (var t = 0; t < toolButtons.length; t++) {
+      toolButtons[t].addEventListener("click", function (e) {
+        var on = e.currentTarget.dataset.tools === "all";
+        var boxes = document.querySelectorAll('input[name="tool"]');
+        for (var i = 0; i < boxes.length; i++) {
+          boxes[i].checked = on && !boxes[i].disabled;
         }
-      }
-    });
+      });
+    }
   }
 
   if (document.readyState === "loading") {

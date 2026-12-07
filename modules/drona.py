@@ -174,6 +174,15 @@ async def run(ctx: Context) -> None:
                        "functionally worse than having no SPF record, because "
                        "receivers treat forged mail as explicitly authorised.",
                 evidence=spf_raw,
+                location=f"TXT {target} (SPF record)",
+                
+                impact="Anyone can send mail as this domain and pass SPF, which makes "
+                       "phishing from the organisation's own address deliverable.",
+                steps=[f"dig +short TXT {target} | grep -i 'v=spf1'",
+                       "Confirm the record ends in +all.",
+                       "With permission: send a message with a From: address at this "
+                       "domain from an unrelated server and check the recipient's "
+                       "Authentication-Results header shows spf=pass."],
                 chakra="DRONA",
                 remediation="Replace +all with -all once the legitimate senders "
                             "are enumerated in the record.",
@@ -188,6 +197,11 @@ async def run(ctx: Context) -> None:
                        "instruction for mail from unlisted hosts and will "
                        "generally deliver it.",
                 evidence=spf_raw,
+                location=f"TXT {target} (SPF record)",
+                
+                impact="Mail forged from this domain is not rejected on SPF grounds.",
+                steps=[f"dig +short TXT {target} | grep -i 'v=spf1'",
+                       "Confirm the record does not end in -all or ~all."],
                 chakra="DRONA",
                 remediation="Terminate the record with ~all while monitoring, "
                             "then move to -all.",
@@ -201,6 +215,14 @@ async def run(ctx: Context) -> None:
                        "that, receivers return permerror and the policy stops "
                        "being applied at all.",
                 evidence=spf_raw,
+                location=f"TXT {target} (SPF record)",
+                
+                impact="Receivers stop evaluating the record, so the domain is "
+                       "effectively without SPF.",
+                steps=[f"dig +short TXT {target} | grep -i 'v=spf1'",
+                       "Count the include, a, mx, exists and redirect mechanisms, "
+                       "following each include recursively: dig +short TXT <included-domain>",
+                       "More than ten in total confirms it."],
                 chakra="DRONA",
                 remediation="Flatten or consolidate include: mechanisms to get "
                             "back under ten lookups.",
@@ -214,6 +236,11 @@ async def run(ctx: Context) -> None:
                        "ignored or treated as an error by several large "
                        "receivers, weakening the policy.",
                 evidence=spf_raw,
+                location=f"TXT {target} (SPF record)",
+                
+                steps=[f"dig +short TXT {target} | grep -i 'v=spf1'",
+                       "Confirm the record contains a ptr mechanism."],
+                remediation="Replace ptr with explicit ip4:, ip6: or include: mechanisms.",
                 chakra="DRONA",
             )
     else:
@@ -224,6 +251,13 @@ async def run(ctx: Context) -> None:
             detail="With no SPF record, receivers have no list of authorised "
                    "senders for this domain, so mail forged from it is "
                    "materially more likely to be delivered.",
+            location=f"TXT {target} (SPF record)",
+            
+            impact="Mail forged from this domain is materially more likely to reach "
+                   "an inbox, which makes it useful for phishing staff and customers.",
+            evidence=f"No TXT record beginning v=spf1 at {target}",
+            steps=[f"dig +short TXT {target}",
+                   "Confirm no line in the answer begins with v=spf1."],
             chakra="DRONA",
             remediation="Publish a TXT record listing legitimate senders and "
                         "terminate it with -all.",
@@ -247,6 +281,10 @@ async def run(ctx: Context) -> None:
                        "that fail authentication, so the record reports on "
                        "spoofing without preventing any of it.",
                 evidence=dmarc_raw,
+                location=f"TXT _dmarc.{target} (DMARC record)",
+                
+                impact="Spoofed mail that fails SPF and DKIM is still delivered.",
+                steps=[f"dig +short TXT _dmarc.{target}", "Confirm the record contains p=none."],
                 chakra="DRONA",
                 remediation="Move to p=quarantine and then p=reject once the "
                             "aggregate reports show legitimate senders pass.",
@@ -260,6 +298,10 @@ async def run(ctx: Context) -> None:
                 detail="With no rua= address, nobody receives the reports that "
                        "would reveal ongoing spoofing of the domain.",
                 evidence=dmarc_raw,
+                location=f"TXT _dmarc.{target} (DMARC record)",
+                
+                steps=[f"dig +short TXT _dmarc.{target}", "Confirm the record has no rua= tag."],
+                remediation="Add rua=mailto:<mailbox> so aggregate reports are received.",
                 chakra="DRONA",
             )
         if dmarc["pct"].isdigit() and int(dmarc["pct"]) < 100:
@@ -270,6 +312,10 @@ async def run(ctx: Context) -> None:
                 detail="pct= below 100 leaves the remaining share of failing "
                        "mail subject to no policy at all.",
                 evidence=dmarc_raw,
+                location=f"TXT _dmarc.{target} (DMARC record)",
+                
+                steps=[f"dig +short TXT _dmarc.{target}", "Confirm pct= is below 100."],
+                remediation="Raise pct to 100 once legitimate senders pass.",
                 chakra="DRONA",
             )
     else:
@@ -281,6 +327,12 @@ async def run(ctx: Context) -> None:
                    "DKIM failures carry no instruction, and the domain can be "
                    "spoofed in display-name and envelope positions that SPF "
                    "alone does not cover.",
+            location=f"TXT _dmarc.{target} (DMARC record)",
+            
+            impact="Receivers get no instruction to reject mail that impersonates "
+                   "this domain, so From:-address spoofing is deliverable.",
+            evidence=f"No TXT record at _dmarc.{target}",
+            steps=[f"dig +short TXT _dmarc.{target}", "An empty answer confirms it."],
             chakra="DRONA",
             remediation="Publish _dmarc TXT with v=DMARC1; p=reject and an rua "
                         "reporting address.",
@@ -341,6 +393,9 @@ async def run(ctx: Context) -> None:
                    "an empty p= is the documented way to state that the domain "
                    "signs no mail.",
             evidence="; ".join(shuddhi.sanitize(v, max_len=120) for v in wildcard_probe[:2]),
+            location=f"TXT *._domainkey.{target}",
+            steps=[f"dig +short TXT chakraview-no-such-selector._domainkey.{target}",
+                   "A TXT answer for a selector that cannot exist confirms the wildcard."],
             chakra="DRONA",
         )
     elif null_selectors:
@@ -351,6 +406,10 @@ async def run(ctx: Context) -> None:
             detail="These selectors resolve but carry an empty p= value, which "
                    "revokes the key. Mail signed with them fails verification.",
             evidence=", ".join(null_selectors[:10]),
+            location=f"TXT {null_selectors[0]}._domainkey.{target}",
+            affected=[f"{s}._domainkey.{target}" for s in null_selectors[:40]],
+            steps=[f"dig +short TXT {null_selectors[0]}._domainkey.{target}",
+                   "Confirm the p= tag in the answer is empty."],
             chakra="DRONA",
             remediation="Publish a current public key, or remove the selector "
                         "records entirely.",
@@ -365,6 +424,12 @@ async def run(ctx: Context) -> None:
                    "DKIM selectors resolve to a usable key, so outbound mail is "
                    "likely unsigned and DMARC alignment rests on SPF alone.",
             evidence=f"probed {len(DKIM_SELECTORS)} selectors",
+            location=f"TXT <selector>._domainkey.{target}",
+            steps=[f"for s in default google selector1 selector2 k1 mail dkim; do "
+                   f"dig +short TXT $s._domainkey.{target}; done",
+                   "No key in any answer is consistent with this finding.",
+                   "To be certain, read the DKIM-Signature header of a real message "
+                   "from the domain: the s= tag names the selector in use."],
             chakra="DRONA",
             remediation="Enable DKIM signing at the mail provider and publish "
                         "the selector record.",
@@ -378,6 +443,9 @@ async def run(ctx: Context) -> None:
             asset=target,
             detail="Any certificate authority may issue for this domain. A CAA "
                    "record restricts issuance to the CAs actually in use.",
+            location=f"CAA {target}",
+            evidence=f"No CAA record at {target}",
+            steps=[f"dig +short CAA {target}", "An empty answer confirms it."],
             chakra="DRONA",
             remediation="Publish a CAA record naming the authorised CAs.",
         )
@@ -398,6 +466,11 @@ async def run(ctx: Context) -> None:
                    "belongs in scope — SSO, guest access and public sharing "
                    "settings are configured per tenant.",
             evidence=", ".join(tenants),
+            location=f"TXT {target} (domain-verification records)",
+            affected=tenants,
+            steps=[f"dig +short TXT {target}",
+                   "Match each verification token (google-site-verification, MS=, "
+                   "atlassian-domain-verification ...) to the service it belongs to."],
             chakra="DRONA",
         )
         ctx.progress.hit(key, f"SaaS tenants: {', '.join(tenants[:6])}")
@@ -429,6 +502,12 @@ async def run(ctx: Context) -> None:
                            "of the domain's infrastructure, including hosts that "
                            "were never meant to be discoverable.",
                     evidence=f"dig AXFR {target} @{ns} → {len(names)} records",
+                    location=f"AXFR {target} @{ns}",
+                    impact="Every hostname in the zone is disclosed in one request, including "
+                           "internal, staging and forgotten hosts.",
+                    affected=[shuddhi.sanitize(str(n), max_len=253) for n in names[:150]],
+                    steps=[f"dig AXFR {target} @{ns}",
+                           "A list of records instead of 'Transfer failed' confirms it."],
                     chakra="DRONA",
                     remediation="Restrict AXFR to authorised secondary "
                                 "nameservers with an allow-transfer ACL or TSIG.",

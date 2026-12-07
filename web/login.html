@@ -39,6 +39,10 @@
   .secret{display:block; font-family:var(--mono); font-size:15px; color:var(--marigold);
     background:var(--void); border:1px solid var(--border); border-radius:9px;
     padding:11px 13px; margin:10px 0; word-break:break-all; user-select:all}
+  .qr{margin:14px 0 12px; text-align:center}
+  .qr img{display:inline-block; width:232px; max-width:100%; height:auto;
+    background:#fff; border-radius:9px; image-rendering:pixelated}
+  .manual summary{cursor:pointer; color:var(--marigold)}
   .steps{margin:10px 0 0; padding-left:18px}
   .steps li{margin-bottom:5px}
   .back{display:block; text-align:center; margin-top:18px; font-size:13.5px}
@@ -84,16 +88,23 @@
 
         <div class="enrol" id="enrol" hidden>
           <h2>✦ First sign-in — set up your authenticator</h2>
-          <p style="margin:0">Add this key to an authenticator app, then enter
+          <p style="margin:0">Scan this with an authenticator app, then enter
             the code it shows.</p>
-          <code class="secret" id="enrol-secret"></code>
-          <ol class="steps">
-            <li>Open your authenticator and choose to add a key manually.</li>
-            <li>Name it <strong>ChakraView</strong>, paste the key above.</li>
-            <li>Leave it on time-based, SHA1, 6 digits, 30 seconds.</li>
-          </ol>
-          <p style="margin:10px 0 0">This key is shown until the first
-            successful sign-in and never again. Save it somewhere safe.</p>
+          <div class="qr" id="enrol-qr-box" hidden>
+            <img id="enrol-qr" width="232" height="232"
+                 alt="QR code that adds this ChakraView account to an authenticator app">
+          </div>
+          <details class="manual" id="enrol-manual">
+            <summary>Can't scan? Enter the key by hand</summary>
+            <code class="secret" id="enrol-secret"></code>
+            <ol class="steps">
+              <li>Open your authenticator and choose to add a key manually.</li>
+              <li>Name it <strong>ChakraView</strong>, paste the key above.</li>
+              <li>Leave it on time-based, SHA1, 6 digits, 30 seconds.</li>
+            </ol>
+          </details>
+          <p style="margin:10px 0 0">This is shown until the first
+            successful sign-in and never again.</p>
         </div>
 
         <div class="field">

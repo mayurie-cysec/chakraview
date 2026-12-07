@@ -236,6 +236,17 @@ async def run(ctx: Context) -> None:
                    "still present on the live server even after the linking "
                    "page was removed.",
             evidence="; ".join(item["url"] for item in items[:8]),
+            location=f"https://web.archive.org/cdx/search/cdx?url=*.{apex}/*  (Wayback Machine index)",
+            impact="Database dumps, backups, configuration and key files hold "
+                   "credentials and source code. If one is still served it is a "
+                   "direct disclosure.",
+            affected=[f"{item['url']} ({item['ext']})" for item in items[:120]],
+            steps=[f"List the index: curl -s 'https://web.archive.org/cdx/search/cdx?url=*.{apex}/*&fl=original"
+                   "&collapse=urlkey' | grep -Ei '\\.(sql|bak|env|zip|tar|gz|key|pem|log|conf)'",
+                   "Request each URL on the live site: curl -sk -o /dev/null "
+                   "-w '%{http_code} %{size_download}\\n' '<url>'",
+                   "HTTP 200 with a real file size means it is still served.",
+                   "The archived copy is at https://web.archive.org/web/2/<url>"],
             chakra="ASHWATTHAMA",
             remediation="Remove the files from the document root and block the "
                         "extensions at the web server.",
@@ -257,6 +268,12 @@ async def run(ctx: Context) -> None:
                    "header sent to third parties, so any credential passed this "
                    "way should be treated as disclosed.",
             evidence="; ".join(info["sample"] for info in list(credential_params.values())[:5]),
+            location=f"https://web.archive.org/cdx/search/cdx?url=*.{apex}/*  (Wayback Machine index)",
+            affected=[f"{name} — {info['sample']}"
+                      for name, info in sorted(credential_params.items())[:60]],
+            steps=[f"List matching URLs: curl -s 'https://web.archive.org/cdx/search/cdx?url=*.{apex}/*&fl=original"
+                   "&collapse=urlkey' | grep -Ei '[?&](token|key|password|secret|auth)[^=]*='",
+                   "With the owner's permission, test whether each value is still accepted."],
             chakra="ASHWATTHAMA",
             remediation="Move these values into headers or a POST body and "
                         "rotate anything that was ever sent in a URL.",
@@ -275,6 +292,12 @@ async def run(ctx: Context) -> None:
                    + ". These are ready-made test cases against the live "
                      "application.",
             evidence=f"{len(params)} distinct parameters recovered in total",
+            location=f"https://web.archive.org/cdx/search/cdx?url=*.{apex}/*  (Wayback Machine index)",
+            affected=[f"{name} → {info['reason']} — {info['sample']}"
+                      for name, info in sorted(interesting_params.items())[:120]],
+            steps=["Take a sample URL from the list and request it on the live site.",
+                   "Test the named parameter for the class shown next to it "
+                   "(redirect, SSRF, file inclusion, injection)."],
             chakra="ASHWATTHAMA",
         )
 
@@ -287,6 +310,11 @@ async def run(ctx: Context) -> None:
                    "where the path now returns 404, it indicates what software "
                    "was deployed and where its console used to live.",
             evidence="; ".join(sorted(admin_paths)[:8]),
+            location=f"https://web.archive.org/cdx/search/cdx?url=*.{apex}/*  (Wayback Machine index)",
+            affected=sorted(admin_paths)[:120],
+            steps=["Request each path on the live site: curl -sk -o /dev/null "
+                   "-w '%{http_code}\\n' '<url>'",
+                   "200, 401 and 403 mean the interface still exists."],
             chakra="ASHWATTHAMA",
         )
 

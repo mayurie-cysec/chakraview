@@ -444,6 +444,10 @@ async def run(ctx: Context) -> None:
                    "not real hosts. Those answers were filtered out of the "
                    "results below.",
             evidence=", ".join(sorted(wildcard_ips)[:8]),
+            location=f"*.{apex}",
+            affected=sorted(wildcard_ips)[:20],
+            steps=[f"dig +short chakraview-no-such-host-8472.{apex}",
+                   "An address in the answer for a name that cannot exist confirms it."],
             chakra="KARNA",
         )
 
@@ -513,6 +517,12 @@ async def run(ctx: Context) -> None:
                    f"of which {len(resolved)} resolve. Each live host is its own "
                    "attack surface and should be probed and triaged separately.",
             evidence=", ".join(s.host for s in resolved[:15]),
+            location=f"*.{apex}",
+            affected=[f"{s.host} — {', '.join(s.ips[:2])}" for s in resolved[:400]],
+            steps=[f"Certificate transparency lists most of them: curl -s "
+                   f"'https://crt.sh/?q=%25.{apex}&output=json' | grep -o "
+                   "'\"name_value\":\"[^\"]*' | sort -u",
+                   "Resolve any host from the list: dig +short <host>"],
             chakra="KARNA",
         )
 

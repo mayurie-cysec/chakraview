@@ -9,11 +9,13 @@ Config and a ProgressSink and call run_scan; neither knows what a module does.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Callable
 
 from core.context import CHAKRA_BY_KEY, CHAKRA_KEYS, Config, Context, ProgressSink
 from core.models import ScanResult
+from core import tools
 from core.net import HttpClient, Resolver
 from modules import (
     abhimanyu,
@@ -41,6 +43,9 @@ RUNNERS: dict[str, Callable] = {
     "js": sahadeva.run,
     "dorks": brahmastra.run,
 }
+
+
+_IP_LITERAL = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
 def normalise_target(raw: str) -> str:
@@ -90,18 +95,29 @@ async def run_scan(
 
         # The apex is always part of the result, so it is probed and scanned
         # alongside everything enumeration turns up.
-        result.add_subdomain(cfg.domain, "target")
+        apex = result.add_subdomain(cfg.domain, "target")
+        # Resolve it here rather than leaving it to the enumeration chakra, so
+        # a run of only the port scan or only a tool still has a host to work on.
+        if _IP_LITERAL.match(cfg.domain):
+            apex.ips = [cfg.domain]
+        else:
+            apex.ips = await resolver.resolve_a(cfg.domain)
 
         for key in CHAKRA_KEYS:
             if cancelled():
                 result.skipped.append(f"{key} (cancelled)")
                 continue
 
+            # External tools run in the slot of the chakra they follow, so a
+            # chakra the operator switched off still opens its slot when one
+            # of its tools was asked for.
             enabled, reason = cfg.enabled(key)
+            has_tools = tools.phase_has_tools(cfg, key)
             if not enabled:
                 result.skipped.append(f"{key} ({reason})")
-                progress.chakra_skip(key, reason)
-                continue
+                if not has_tools:
+                    progress.chakra_skip(key, reason)
+                    continue
 
             runner = RUNNERS.get(key)
             if runner is None:
@@ -110,7 +126,10 @@ async def run_scan(
             progress.chakra_start(key)
             started = time.time()
             try:
-                await runner(ctx)
+                if enabled:
+                    await runner(ctx)
+                if has_tools:
+                    await tools.run_phase(ctx, key)
             except asyncio.CancelledError:
                 result.skipped.append(f"{key} (cancelled)")
                 raise

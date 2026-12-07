@@ -255,6 +255,10 @@ async def run(ctx: Context) -> None:
                "manual review — a search engine index is evidence of what was "
                "once reachable, not proof of what is reachable now.",
         evidence=f"groups: {', '.join(sorted({d['group'] for d in dorks}))}",
+        location="Google, GitHub, Shodan, Censys and certificate-transparency search",
+        steps=["Open the Dork arsenal section of the HTML report.",
+               "Run each query and review what the search engine has indexed.",
+               "Confirm anything interesting against the live site before reporting it."],
         chakra="BRAHMASTRA",
     )
 

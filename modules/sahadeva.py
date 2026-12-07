@@ -244,6 +244,13 @@ async def run(ctx: Context) -> None:
                    "should be treated as disclosed and rotated regardless of "
                    "whether it is currently in use.",
             evidence=f"{hits[0]['match']} — {hits[0]['context']}",
+            location=sources[0],
+            affected=[f"{h['source']} — {h['match']}" for h in hits[:40]],
+            steps=[f"Download the script: curl -sk '{sources[0]}' -o script.js",
+                   "Search it for the redacted value's first characters: "
+                   "grep -n '<prefix>' script.js",
+                   "With the owner's permission, check whether the credential is "
+                   "live using the provider's own token-information endpoint."],
             chakra="SAHADEVA",
             remediation="Rotate the credential, move the call server-side, and "
                         "scan the git history — it is almost certainly "
@@ -267,6 +274,12 @@ async def run(ctx: Context) -> None:
                    + (f" {len(interesting)} reference admin, internal, debug or "
                       "export functionality." if interesting else ""),
             evidence=", ".join((interesting or sorted(endpoints))[:20]),
+            location=f"First-party JavaScript served by {ctx.target}",
+            affected=(interesting or sorted(endpoints))[:200],
+            steps=["Open the site with browser DevTools → Sources and search the "
+                   "scripts for a route from the list.",
+                   f"Request it without a session: curl -sk -i https://{ctx.target}<route>",
+                   "A 200 with data, where a login should be required, is the finding."],
             chakra="SAHADEVA",
         )
 

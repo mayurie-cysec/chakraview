@@ -112,7 +112,7 @@ python3 chakraview.py --list-chakras
 
 ```
 -d, --domain DOMAIN      Target. A bare domain or a full URL.
--f, --format LIST        txt, json, md, html, or all          (default: txt)
+-f, --format LIST        html, json, pdf, xlsx (excel), or all (default: html)
 -o, --output DIR         Report directory                      (default: reports)
 
 --only LIST              Run only these chakras
@@ -123,7 +123,13 @@ python3 chakraview.py --list-chakras
 -c, --concurrency N      Concurrent requests                   (default: 50)
 -t, --timeout SEC        Per-request timeout                   (default: 10)
 -w, --wordlist FILE      Your own subdomain wordlist
---ports PROFILE          top10 | top25 | top100 | 22,80,443    (default: top25)
+--ports PROFILE          top10 | top25 | top100 | top1000 | all (1-65535)
+                         or your own list and ranges: 22,80,8000-8100  (default: top25)
+--protocol PROTO         tcp | udp | both                      (default: tcp)
+--tools LIST             Also run installed external tools: nmap, nuclei, nikto,
+                         ffuf, httpx, whatweb, wafw00f, sslscan, subfinder,
+                         theharvester, dnsrecon, or all
+--list-tools             Show the supported tools and which are installed
 --max-probe-hosts N      Cap on hosts probed over HTTP         (default: 400)
 --verify-tls             Verify TLS certificates (off by default)
 
@@ -181,9 +187,11 @@ The dashboard requires an account. Create one before starting the server:
 python3 chakraview.py --create-user yourname --admin
 ```
 
-It asks for a password twice, then prints a TOTP key. Add that key to an
-authenticator app (Aegis, 1Password, Authy, Google Authenticator) — it is
-shown until your first successful sign-in and never again.
+It asks for a password twice, then prints a QR code. Scan it with an
+authenticator app (Aegis, 1Password, Authy, Google Authenticator). The same
+code is shown on the login page until that account's first successful
+sign-in and never again, so a new user can enrol from the browser without
+typing a key.
 
 ```bash
 python3 chakraview.py --serve
@@ -198,7 +206,7 @@ Then sign in at `http://127.0.0.1:8787/login.html`.
 | `--create-user NAME [--admin]` | Create an account and enrol it in 2FA |
 | `--list-users` | Show accounts, roles and 2FA state |
 | `--reset-password NAME` | Set a new password, sign out every session |
-| `--reset-2fa NAME` | Issue a new TOTP key, sign out every session |
+| `--reset-2fa NAME` | Issue a new TOTP key and QR code, sign out every session |
 | `--disable-user NAME` | Disable an account immediately |
 | `--enable-user NAME` | Re-enable it |
 
@@ -278,11 +286,47 @@ Four formats, written to `reports/` by default.
 |---|---|
 | `html` | Self-contained page, severity filtering, clickable dork links. One file, no external requests — survives being emailed or archived. |
 | `json` | Everything, machine-readable. Pipe it into your own tooling. |
-| `md` | Drops into a ticket or a pentest report as-is. |
-| `txt` | Plain, greppable, diffable between runs. |
+| `pdf` | The deliverable: cover page with logo, contents, executive summary, page numbers and a confidentiality footer. Needs WeasyPrint (or a Chromium binary as fallback). |
+| `xlsx` | Excel workbook for tracking: Summary, Findings (with Status / Owner / Notes columns), Hosts, Open ports, Tools, Scan details. Needs openpyxl. |
 
-Findings carry a severity, the evidence that produced them, and a
-remediation line. They roll up into a 0–100 risk score.
+Every finding has a reference (`CV-001`), a severity, and the same fields in
+every format:
+
+| Field | What it answers |
+|---|---|
+| Location | Exactly where it was observed — a URL, `host:port/proto`, a DNS record, a commit. |
+| Description / Impact | What it is and why it matters. |
+| Evidence | What the scanner saw. |
+| Affected | Every item, when one finding covers many (each email with the commit it came from, each host). |
+| Steps to reproduce | Numbered manual steps with the exact command to run. |
+| Remediation | What to change. |
+| Found by | The chakra, and the external tool if one produced it. |
+
+Findings roll up into a 0–100 risk score.
+
+### Ports and protocols
+
+`--ports` takes `top10`, `top25`, `top100`, `top1000`, `all` (1–65535) or your
+own list; `--protocol` takes `tcp`, `udp` or `both`. Large sweeps are limited
+to fewer hosts (top 1000: 20 hosts, all ports: 3, more with `--deep`), the
+target itself first. UDP is probed with protocol-specific payloads and a port
+is reported open only when the service answers; the built-in UDP sweep stops
+at the top 1000 ports.
+
+### External tools
+
+`--tools` (or the **Tools** section of the dashboard) runs installed tools
+against the target and merges what they find into the same findings list,
+with the exact command recorded in the report.
+
+| Tool | Runs with | Sends traffic to target |
+|---|---|---|
+| subfinder, theHarvester, dnsrecon | Karna (subdomains) | no |
+| httpx, WhatWeb, wafw00f, sslscan, nuclei, nikto, ffuf | Arjuna (HTTP) | yes |
+| nmap | Abhimanyu (ports) | yes |
+
+A tool that is not installed is listed but cannot be selected; active tools
+are not run with `--passive-only`.
 
 > Everything ChakraView produces is **reconnaissance output**, not a confirmed
 > vulnerability. Archive and search-engine results show what was once
@@ -300,8 +344,11 @@ core/
   context.py           Config, the chakra registry, the progress interface
   engine.py            Orchestrator: runs the chakras, isolates their failures
   net.py               Rate-limited async HTTP client, cached DNS resolver
+  qr.py                QR codes for 2FA enrolment, standard library only
   ui.py                Terminal front end (rich)
-  report.py            txt / json / md / html writers
+  report.py            html / json / pdf / xlsx writers
+  ports.py             port profiles (top 10 … all), TCP and UDP
+  tools.py             external tool registry and runners
   theme.py             The palette, shared with the web UI
 modules/
   shuddhi.py           Sanitizes untrusted text before it is displayed

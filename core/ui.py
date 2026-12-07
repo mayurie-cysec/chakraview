@@ -104,6 +104,9 @@ def _chakra_frame(tick: int, radius: int = 8) -> Text:
     return text
 
 
+CREATOR = "Mayuri Patwardhan"
+CREATOR_URL = "linkedin.com/in/mayurispatwardhan"
+
 class TerminalUI(ProgressSink):
     """Renders a scan to a terminal, and is the CLI's ProgressSink."""
 
@@ -130,6 +133,7 @@ class TerminalUI(ProgressSink):
 
         if self.plain:
             self.console.print("ChakraView 2.0 — Strategic Recon Formation")
+            self.console.print(f"Crafted by {CREATOR} · {CREATOR_URL}")
             return
 
         self.console.print(Text(BANNER, style="cv.saffron"), justify="center")
@@ -140,6 +144,15 @@ class TerminalUI(ProgressSink):
         )
         self.console.print(
             Text("Ten chakras · authorised reconnaissance only", style="cv.faint"),
+            justify="center",
+        )
+        self.console.print(
+            Text.assemble(("✦ crafted by ", "cv.faint"), (CREATOR, "cv.marigold"),
+                          (" ✦", "cv.faint")),
+            justify="center",
+        )
+        self.console.print(
+            Text(f"quiet grind, loud findings · {CREATOR_URL}", style="cv.faint"),
             justify="center",
         )
         self.console.print()
@@ -336,14 +349,14 @@ class TerminalUI(ProgressSink):
         table.add_column("SEV", width=8, no_wrap=True)
         table.add_column("CHAKRA", width=12, style="cv.bhagwa", no_wrap=True)
         table.add_column("FINDING", ratio=3, overflow="fold")
-        table.add_column("ASSET", ratio=2, style="cv.muted", overflow="fold")
+        table.add_column("LOCATION", ratio=2, style="cv.muted", overflow="fold")
 
         for finding in findings:
             table.add_row(
                 Text(finding.severity.label[:8], style=finding.severity.style),
                 finding.chakra or "—",
                 Text(shuddhi.sanitize(finding.title, max_len=200), style="cv.text"),
-                shuddhi.sanitize(finding.asset, max_len=120),
+                shuddhi.sanitize(finding.location or finding.asset, max_len=120),
             )
         self.console.print(table)
         self.console.print()
@@ -354,13 +367,29 @@ class TerminalUI(ProgressSink):
             body = Table.grid(padding=(0, 2))
             body.add_column(style="cv.muted", justify="right", width=12)
             body.add_column(overflow="fold")
-            body.add_row("Asset", Text(shuddhi.sanitize(finding.asset, max_len=300),
-                                       style="cv.text"))
+            body.add_row("Location", Text(
+                shuddhi.sanitize(finding.location or finding.asset, max_len=300),
+                style="cv.text"))
+            if finding.tool:
+                body.add_row("Found by", Text(shuddhi.sanitize(finding.tool, max_len=40),
+                                              style="cv.text"))
             body.add_row("Detail", Text(shuddhi.sanitize(finding.detail, max_len=900),
                                         style="cv.text"))
+            if finding.impact:
+                body.add_row("Impact", Text(shuddhi.sanitize(finding.impact, max_len=500),
+                                            style="cv.text"))
             if finding.evidence:
                 body.add_row("Evidence", Text(shuddhi.sanitize(finding.evidence, max_len=400),
                                               style="cv.marigold"))
+            if finding.affected:
+                shown = [shuddhi.sanitize(a, max_len=160) for a in finding.affected[:6]]
+                if len(finding.affected) > 6:
+                    shown.append(f"… and {len(finding.affected) - 6} more in the report")
+                body.add_row("Affected", Text("\n".join(shown), style="cv.muted"))
+            if finding.steps:
+                body.add_row("Reproduce", Text("\n".join(
+                    f"{n}. {shuddhi.sanitize(s, max_len=400)}"
+                    for n, s in enumerate(finding.steps[:6], 1)), style="cv.text"))
             if finding.remediation:
                 body.add_row("Fix", Text(shuddhi.sanitize(finding.remediation, max_len=400),
                                          style="cv.ok"))

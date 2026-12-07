@@ -42,9 +42,36 @@ class Severity(IntEnum):
             return cls.INFO
 
 
+def _as_list(value: Any) -> list[str]:
+    """Accept a string, a list or nothing; return a clean list of strings."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return [str(item) for item in value if item not in (None, "")]
+
+
 @dataclass
 class Finding:
-    """One actionable observation, de-duplicated by (chakra, title, asset)."""
+    """One actionable observation, de-duplicated by (chakra, title, asset).
+
+    A finding has to stand on its own in a report read by someone who was not
+    at the keyboard: where exactly it was seen, what was seen, why it matters,
+    how to see it again by hand, and what to do about it.
+
+      asset        the host or domain the finding belongs to
+      location     the exact place it was observed — a URL, a DNS record
+                   (`TXT _dmarc.example.com`), a host:port, a repository path
+      detail       what was observed, in plain language
+      impact       what an attacker gains from it
+      evidence     the raw observation that proves it
+      affected     every individual item concerned, one per entry, when a
+                   finding covers more than one (hosts, URLs, addresses)
+      steps        how to reproduce it manually, one action per entry, with
+                   the command to run where there is one
+      remediation  what to change
+      tool         the external tool that produced it, when one did
+    """
 
     severity: Severity
     title: str
@@ -54,9 +81,18 @@ class Finding:
     chakra: str = ""
     remediation: str = ""
     references: list[str] = field(default_factory=list)
+    location: str = ""
+    impact: str = ""
+    affected: list[str] = field(default_factory=list)
+    steps: list[str] = field(default_factory=list)
+    tool: str = ""
+    id: str = ""
 
     def __post_init__(self) -> None:
         self.severity = Severity.parse(self.severity)
+        self.affected = _as_list(self.affected)
+        self.steps = _as_list(self.steps)
+        self.references = _as_list(self.references)
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -89,6 +125,7 @@ class Subdomain:
 
     # Filled in by abhimanyu (port scan)
     ports: list[int] = field(default_factory=list)
+    udp_ports: list[int] = field(default_factory=list)
 
     @property
     def alive(self) -> bool:
@@ -124,6 +161,9 @@ class ScanResult:
     secrets: list[dict[str, Any]] = field(default_factory=list)
     endpoints: list[str] = field(default_factory=list)
     dorks: dict[str, Any] = field(default_factory=dict)
+    # One record per external tool that was asked for: what ran, the exact
+    # command line, how long it took and what came of it.
+    tools: list[dict[str, Any]] = field(default_factory=list)
 
     skipped: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -157,6 +197,11 @@ class ScanResult:
         chakra: str = "",
         remediation: str = "",
         references: list[str] | None = None,
+        location: str = "",
+        impact: str = "",
+        affected: Any = None,
+        steps: Any = None,
+        tool: str = "",
     ) -> Finding | None:
         return self.add(
             Finding(
@@ -168,14 +213,23 @@ class ScanResult:
                 chakra=chakra,
                 remediation=remediation,
                 references=references or [],
+                location=location or asset or self.target,
+                impact=impact,
+                affected=affected,
+                steps=steps,
+                tool=tool,
             )
         )
 
     def findings_sorted(self) -> list[Finding]:
-        return sorted(
+        """Most severe first, each stamped with a stable reference (CV-001...)."""
+        ordered = sorted(
             self.findings,
             key=lambda f: (-int(f.severity), f.chakra, f.title, f.asset),
         )
+        for index, finding in enumerate(ordered, 1):
+            finding.id = f"CV-{index:03d}"
+        return ordered
 
     def severity_counts(self) -> dict[str, int]:
         counts = {s.label: 0 for s in reversed(list(Severity))}
@@ -251,6 +305,7 @@ class ScanResult:
             "infra": self.infra,
             "dns": self.dns,
             "archive": self.archive,
+            "tools": self.tools,
             "takeover": self.takeover,
             "secrets": self.secrets,
             "endpoints": sorted(set(self.endpoints)),

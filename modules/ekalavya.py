@@ -231,6 +231,13 @@ async def run(ctx: Context) -> None:
                    "trust the domain: cookies scoped to the parent domain, "
                    "OAuth redirect allowlists, CSP source lists and SSO flows.",
             evidence=f"{hit['host']} CNAME {hit['cname']} — {hit['signal']}",
+            location=f"CNAME {hit['host']} → {hit['cname']}",
+            steps=[f"dig +short CNAME {hit['host']}",
+                   f"curl -sk -i https://{hit['host']}/  — the provider's "
+                   f"unclaimed-resource response is returned ({hit['signal']})",
+                   f"With written approval, try to register that resource name at "
+                   f"{hit['service']}. Being offered the name confirms the takeover; "
+                   "do not serve content from it."],
             chakra="EKALAVYA",
             remediation="Remove the DNS record, or re-claim the resource at the "
                         "provider before anyone else does.",

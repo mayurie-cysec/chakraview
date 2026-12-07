@@ -267,6 +267,56 @@ async def grab_banner(host: str, port: int, timeout: float = 2.5) -> str:
                 pass
 
 
+class _UdpProbe(asyncio.DatagramProtocol):
+    def __init__(self, payload: bytes) -> None:
+        self.payload = payload
+        self.reply: asyncio.Future = asyncio.get_running_loop().create_future()
+
+    def connection_made(self, transport) -> None:
+        transport.sendto(self.payload)
+
+    def datagram_received(self, data: bytes, addr) -> None:
+        if not self.reply.done():
+            self.reply.set_result(data)
+
+    def error_received(self, exc: Exception) -> None:
+        # An ICMP port-unreachable surfaces here as ConnectionRefusedError.
+        if not self.reply.done():
+            self.reply.set_exception(exc)
+
+
+async def udp_probe(host: str, port: int, payload: bytes,
+                    timeout: float = 2.5) -> tuple[str, bytes]:
+    """Send one datagram and classify what comes back.
+
+    Returns (state, reply) where state is:
+      open            the service answered — the only state that is certain
+      closed          the host answered with ICMP port unreachable
+      open|filtered   silence, which UDP cannot tell apart from a firewall
+    """
+    transport = None
+    try:
+        loop = asyncio.get_running_loop()
+        transport, protocol = await asyncio.wait_for(
+            loop.create_datagram_endpoint(lambda: _UdpProbe(payload),
+                                          remote_addr=(host, port)),
+            timeout=timeout)
+        try:
+            data = await asyncio.wait_for(protocol.reply, timeout=timeout)
+            return "open", data
+        except asyncio.TimeoutError:
+            return "open|filtered", b""
+        except ConnectionRefusedError:
+            return "closed", b""
+        except OSError:
+            return "open|filtered", b""
+    except (asyncio.TimeoutError, OSError):
+        return "open|filtered", b""
+    finally:
+        if transport is not None:
+            transport.close()
+
+
 def apex_domain(host: str) -> str:
     """Best-effort registrable domain.
 

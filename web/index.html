@@ -107,6 +107,25 @@
     .v-row .arrow{display:none}
     .v-row .old{text-decoration:line-through; opacity:.75}
   }
+  /* Creator card. The photo is a CSS background so the monogram shows
+     through until assets/img/creator.jpg exists. */
+  .creator{display:flex; gap:34px; align-items:center; padding:38px 36px}
+  .creator-photo{flex:0 0 190px; width:190px; height:190px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center; position:relative;
+    background:radial-gradient(circle at 30% 25%, var(--saffron), var(--bhagwa) 55%, #3a1405);
+    box-shadow:0 0 0 3px var(--abyss), 0 0 0 5px var(--saffron),
+               0 0 46px rgba(255,122,24,.35)}
+  .creator-photo span{font-size:64px; font-weight:800; letter-spacing:.04em; color:#fff}
+  .creator-photo::after{content:""; position:absolute; inset:0; border-radius:50%;
+    background:url("assets/img/creator.jpg") center/cover no-repeat}
+  .creator-text{min-width:0}
+  .creator h2{font-size:clamp(26px,3.6vw,38px); margin:4px 0 2px}
+  .creator-role{color:var(--marigold); font-size:13px; letter-spacing:.12em;
+    text-transform:uppercase; margin:0 0 14px}
+  .creator-bio{color:var(--muted); max-width:66ch; margin:0 0 20px; line-height:1.7}
+  @media (max-width:760px){.creator{flex-direction:column; text-align:center; padding:30px 22px}
+    .creator-photo{flex-basis:auto; width:150px; height:150px}
+    .creator .hero-cta{justify-content:center}}
 </style>
 </head>
 <body>
@@ -123,6 +142,7 @@
       <span class="brand-ver">v2.0</span>
     </a>
     <div class="nav-links">
+      <a href="#creator" class="opt">Builder</a>
       <a href="#chakras">Chakras</a>
       <a href="#install">Install</a>
       <a href="#usage" class="opt">Usage</a>
@@ -180,6 +200,37 @@
       third-party sources exclusively.
     </p>
   </div>
+
+  <!-- ════════════════════ CREATOR ════════════════════ -->
+  <section class="section" id="creator" style="padding-bottom:0">
+    <div class="wrap">
+      <div class="card reveal creator" data-sparks="10">
+        <div class="creator-photo" role="img" aria-label="Mayuri Patwardhan">
+          <span aria-hidden="true">MP</span>
+        </div>
+        <div class="creator-text">
+          <p class="eyebrow"><span class="spark">✦</span> The mind behind the vyuha</p>
+          <h2>Mayuri Patwardhan</h2>
+          <p class="creator-role">Cybersecurity Analyst · builder of ChakraView</p>
+          <p class="creator-bio">
+            POV: you opened a recon tool and found the main character. Mayuri
+            doesn't chase subdomains — subdomains reveal themselves out of
+            respect. While everyone else was copy-pasting one-liners, she built
+            an entire ten-chakra battle formation, gave it a dashboard, 2FA and
+            reports that actually slap, then shipped it. No gatekeeping, no
+            cap, zero noise — just signal. Quiet grind, loud findings. If your
+            attack surface is giving "exposed", that's not her fault, bestie —
+            she only brought the receipts. Stay authorised, stay sigma. ☸
+          </p>
+          <div class="hero-cta" style="margin-bottom:0">
+            <a class="btn btn-gold btn-sm"
+               href="https://www.linkedin.com/in/mayurispatwardhan/"
+               target="_blank" rel="noopener noreferrer">Connect on LinkedIn ↗</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- ════════════════════ CHAKRAS ════════════════════ -->
   <section class="section" id="chakras">
@@ -381,14 +432,16 @@ python3 chakraview.py <span class="f">--serve</span></pre>
           </thead>
           <tbody>
             <tr><td><code>-d, --domain</code></td><td>Target domain. Accepts a bare domain or a full URL.</td></tr>
-            <tr><td><code>-f, --format</code></td><td><code>txt</code>, <code>json</code>, <code>md</code>, <code>html</code>, or <code>all</code>.</td></tr>
+            <tr><td><code>-f, --format</code></td><td><code>html</code>, <code>json</code>, <code>pdf</code>, <code>xlsx</code>, or <code>all</code>.</td></tr>
             <tr><td><code>--only</code></td><td>Run only these chakras: <code>--only subs,http,takeover</code></td></tr>
             <tr><td><code>--skip</code></td><td>Skip these chakras: <code>--skip ports,js</code></td></tr>
             <tr><td><code>--passive-only</code></td><td>Third-party sources exclusively. Sends nothing to the target.</td></tr>
             <tr><td><code>--deep</code></td><td>Raise every cap: 100 ports, more hosts probed, more scripts mined.</td></tr>
             <tr><td><code>-c, --concurrency</code></td><td>Concurrent requests. Default 50.</td></tr>
             <tr><td><code>-w, --wordlist</code></td><td>Your own subdomain wordlist instead of the built-in list.</td></tr>
-            <tr><td><code>--ports</code></td><td><code>top10</code>, <code>top25</code>, <code>top100</code>, or <code>22,80,443</code>.</td></tr>
+            <tr><td><code>--ports</code></td><td><code>top10</code>, <code>top25</code>, <code>top100</code>, <code>top1000</code>, <code>all</code>, or <code>22,80,8000-8100</code>.</td></tr>
+            <tr><td><code>--protocol</code></td><td><code>tcp</code>, <code>udp</code> or <code>both</code>.</td></tr>
+            <tr><td><code>--tools</code></td><td>Also run installed tools and merge their results: <code>--tools nmap,nuclei,sslscan</code></td></tr>
             <tr><td><code>--plain</code></td><td>No colour, no animation — for CI logs and pipes.</td></tr>
             <tr><td><code>--list-chakras</code></td><td>Print the roster and exit.</td></tr>
           </tbody>
@@ -442,8 +495,8 @@ python3 chakraview.py <span class="f">--serve</span></pre>
         <div class="v-row">
           <div class="old">Plain-text report only</div>
           <div class="arrow">→</div>
-          <div class="new">Text, JSON, Markdown and a self-contained HTML page
-            with severity filtering</div>
+          <div class="new">HTML, PDF, Excel and JSON reports, each finding with its
+            exact location and steps to reproduce</div>
         </div>
         <div class="v-row">
           <div class="old">No severity model — everything printed flat</div>

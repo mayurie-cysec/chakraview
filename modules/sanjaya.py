@@ -107,6 +107,10 @@ async def run(ctx: Context) -> None:
             asset=target,
             detail="No A or AAAA record on the apex. The domain may be parked, "
                    "internal-only, or serving from subdomains exclusively.",
+            location=f"A / AAAA {target}",
+            evidence=f"DNS returned no A and no AAAA record for {target}",
+            steps=[f"dig +short A {target}", f"dig +short AAAA {target}",
+                   "Both commands returning nothing confirms it."],
             chakra="SANJAYA",
         )
         ctx.progress.note(key, "apex does not resolve")
@@ -166,6 +170,12 @@ async def run(ctx: Context) -> None:
                    "server address is not directly visible. Scans against these "
                    "addresses describe the CDN, not the customer.",
             evidence=", ".join(r["ip"] for r in records if r["cdn"]),
+            location=f"A / AAAA {target}",
+            affected=[f"{r['ip']} — {r['org']}".rstrip(" —") for r in records if r["cdn"]],
+            steps=[f"dig +short {target}",
+                   "Look up the owner of each address: curl -s https://ipinfo.io/<address>/org",
+                   f"Response headers name the edge too: curl -sI https://{target} "
+                   "| grep -Ei 'server|cf-ray|x-amz-cf|x-served-by|via'"],
             chakra="SANJAYA",
             remediation="Confirm the origin only accepts traffic from the edge, "
                         "so a leaked origin IP cannot be reached directly.",
@@ -182,6 +192,14 @@ async def run(ctx: Context) -> None:
             detail="No CDN or WAF sits in front of the apex, so the origin host "
                    "is reachable directly and absorbs traffic and scans itself.",
             evidence=f"{primary['ip']} {primary['org']}".strip(),
+            location=f"{primary['ip']} (A record of {target})",
+            impact="Denial-of-service traffic, scanning and exploit attempts land on "
+                   "the origin itself with nothing in front to absorb or filter them.",
+            steps=[f"dig +short {target}",
+                   f"curl -s https://ipinfo.io/{primary['ip']}/org  — the owner is a "
+                   "hosting provider, not a CDN",
+                   f"curl -sI https://{target} | grep -Ei 'cf-ray|x-amz-cf|x-served-by|via' "
+                   " — no CDN header in the response"],
             chakra="SANJAYA",
             remediation="Consider fronting the origin with a CDN/WAF and "
                         "restricting origin access to the edge ranges.",
@@ -196,6 +214,13 @@ async def run(ctx: Context) -> None:
                    "balancing. Test every address — configuration frequently "
                    "drifts between nodes in the pool.",
             evidence=", ".join(addresses[:12]),
+            location=f"A / AAAA {target}",
+            affected=addresses[:60],
+            steps=[f"dig +short {target}",
+                   f"Request the site from each address in turn: curl -sk -o /dev/null "
+                   f"-w '%{{http_code}} %{{size_download}}\\n' --resolve "
+                   f"{target}:443:<address> https://{target}/",
+                   "Compare status, size and headers — a node that differs is misconfigured."],
             chakra="SANJAYA",
         )
 

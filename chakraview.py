@@ -28,7 +28,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core.context import CHAKRA_KEYS, CHAKRAS, PORT_PROFILES, Config  # noqa: E402
 from core.engine import normalise_target, run_scan  # noqa: E402
-from core.report import FORMATS, write_all  # noqa: E402
+from core.ports import PROTOCOLS, parse_ports  # noqa: E402
+from core.report import FORMAT_ALIASES, FORMATS, write_all  # noqa: E402
+from core.tools import TOOL_KEYS, catalogue  # noqa: E402
 from core.ui import TerminalUI  # noqa: E402
 
 VERSION = "2.0.0"
@@ -37,8 +39,11 @@ EPILOG = f"""
 chakras (use with --only / --skip):
   {', '.join(CHAKRA_KEYS)}
 
-port profiles:
-  {', '.join(PORT_PROFILES)}  (or a comma-separated list: --ports 22,80,443)
+port profiles (use --protocol tcp|udp|both to choose the protocol):
+  {', '.join(PORT_PROFILES)}  (or your own: --ports 22,80,8000-8100)
+
+external tools (use with --tools, see --list-tools):
+  {', '.join(TOOL_KEYS)}
 
 environment:
   GITHUB_TOKEN             unlocks GitHub code search — the chakra that finds
@@ -55,6 +60,8 @@ examples:
   chakraview.py -d example.com --passive-only          # no traffic to target
   chakraview.py -d example.com --only subs,http,takeover
   chakraview.py -d example.com --skip ports,js --plain
+  chakraview.py -d example.com --ports top1000 --protocol both
+  chakraview.py -d example.com --tools nmap,nuclei,sslscan -f html,pdf,xlsx
   chakraview.py --serve --port 8787                    # web dashboard
 """
 
@@ -77,8 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     output = parser.add_argument_group("output")
     output.add_argument("-o", "--output", default="reports", metavar="DIR",
                         help="Report directory (default: reports)")
-    output.add_argument("-f", "--format", default="txt", metavar="LIST",
-                        help=f"Comma-separated: {', '.join(FORMATS)}, or 'all' (default: txt)")
+    output.add_argument("-f", "--format", default="html", metavar="LIST",
+                        help=f"Comma-separated: {', '.join(FORMATS)} (or excel), "
+                             "or 'all' (default: html)")
     output.add_argument("--no-report", action="store_true",
                         help="Print to the terminal only, write nothing to disk")
     output.add_argument("--plain", action="store_true",
@@ -107,7 +115,10 @@ def build_parser() -> argparse.ArgumentParser:
     tuning.add_argument("-w", "--wordlist", default="", metavar="FILE",
                         help="Subdomain wordlist (default: built-in curated list)")
     tuning.add_argument("--ports", default="top25", metavar="PROFILE",
-                        help=f"{', '.join(PORT_PROFILES)} or a comma-separated list")
+                        help=f"{', '.join(PORT_PROFILES)} — or your own list and "
+                             "ranges: 22,80,8000-8100 (default: top25)")
+    tuning.add_argument("--protocol", default="tcp", choices=PROTOCOLS,
+                        help="Scan TCP ports, UDP ports, or both (default: tcp)")
     tuning.add_argument("--max-probe-hosts", type=int, default=400, metavar="N",
                         help="Cap on hosts probed over HTTP (default: 400)")
     tuning.add_argument("--verify-tls", action="store_true",
@@ -115,6 +126,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "hosts with broken or self-signed certificates)")
     tuning.add_argument("--github-token", default="", metavar="TOKEN",
                         help="GitHub token (prefer the GITHUB_TOKEN env var)")
+
+    arsenal = parser.add_argument_group("external tools")
+    arsenal.add_argument("--tools", type=_csv, default=[], metavar="LIST",
+                         help="Also run these installed tools and merge their "
+                              "results: " + ", ".join(TOOL_KEYS) + ", or 'all'")
+    arsenal.add_argument("--list-tools", action="store_true",
+                         help="List the supported tools and which are installed")
 
     web = parser.add_argument_group("web dashboard")
     web.add_argument("--serve", action="store_true",
@@ -157,6 +175,16 @@ def list_chakras() -> None:
     print("\n  Use --only or --skip with the key in the second column.\n")
 
 
+def list_tools() -> None:
+    print(f"\nChakraView {VERSION} — external tools\n")
+    for tool in catalogue():
+        state = "installed" if tool["installed"] else f"missing — {tool['install']}"
+        mode = "active " if tool["active"] else "passive"
+        print(f"  {tool['key']:<13} {tool['category']:<18} {mode}  {state}")
+        print(f"  {'':<13} {tool['summary']}  (runs with {tool['chakra'].title()})")
+    print("\n  Select with --tools nmap,nuclei   or   --tools all\n")
+
+
 def _open_auth(db_path: str):
     from core.auth import Auth
     from core.db import Database
@@ -186,23 +214,27 @@ def _prompt_password(username: str) -> str | None:
 
 
 def _show_enrolment(username: str, secret: str) -> None:
+    from core import qr
     from core.auth import totp_uri
 
     print()
     print("  ── Two-factor enrolment ─────────────────────────────────────")
-    print("  Add this to an authenticator app (Aegis, 1Password, Authy,")
-    print("  Google Authenticator). Enter the key by hand, or paste the URI")
-    print("  if your app accepts one.")
+    print("  Scan this with an authenticator app (Aegis, 1Password, Authy,")
+    print("  Google Authenticator).")
     print()
     print(f"    Account : ChakraView:{username}")
-    print(f"    Key     : {secret}")
-    print(f"    Type    : Time-based, SHA1, 6 digits, 30 seconds")
     print()
-    print(f"    {totp_uri(secret, username)}")
+    try:
+        print(qr.terminal(totp_uri(secret, username), indent="    ",
+                          ansi=sys.stdout.isatty()))
+    except (ValueError, UnicodeEncodeError):
+        # No way to draw it here — fall back to the key itself.
+        print(f"    Key     : {secret}")
+        print("    Type    : Time-based, SHA1, 6 digits, 30 seconds")
     print()
-    print("  The first sign-in confirms the enrolment. Until then the key is")
-    print("  shown again at the login screen; after that it is never")
-    print("  disclosed. Store it somewhere safe now.")
+    print("  The first sign-in confirms the enrolment. Until then the same")
+    print("  code is shown at the login screen, so the account's owner can")
+    print("  scan it there; after that it is never disclosed.")
     print("  ─────────────────────────────────────────────────────────────")
     print()
 
@@ -302,7 +334,7 @@ def resolve_config(args: argparse.Namespace) -> tuple[Config | None, str]:
         return None, (f"'{target}' has no dot — ChakraView needs a registrable "
                       "domain such as example.com.")
 
-    formats = _csv(args.format)
+    formats = [FORMAT_ALIASES.get(f, f) for f in _csv(args.format)]
     if "all" in formats:
         formats = list(FORMATS)
     unknown = [f for f in formats if f not in FORMATS]
@@ -320,13 +352,23 @@ def resolve_config(args: argparse.Namespace) -> tuple[Config | None, str]:
     ports_profile = args.ports.strip().lower()
     if ports_profile not in PORT_PROFILES:
         try:
-            custom_ports = [int(p) for p in _csv(args.ports)]
+            custom_ports = parse_ports(args.ports)
         except ValueError:
             return None, (f"--ports: '{args.ports}' is neither a profile "
-                          f"({', '.join(PORT_PROFILES)}) nor a list of port numbers.")
-        out_of_range = [p for p in custom_ports if not 1 <= p <= 65535]
-        if out_of_range:
-            return None, f"--ports: out of range: {out_of_range}"
+                          f"({', '.join(PORT_PROFILES)}) nor a list of ports and "
+                          "ranges such as 22,80,8000-8100.")
+        if not custom_ports:
+            return None, "--ports: no ports given."
+
+    tools = list(TOOL_KEYS) if "all" in args.tools else args.tools
+    unknown_tools = [t for t in tools if t not in TOOL_KEYS]
+    if unknown_tools:
+        return None, (f"--tools: unknown tool(s) {', '.join(unknown_tools)}. "
+                      f"Supported: {', '.join(TOOL_KEYS)} (see --list-tools).")
+    if "all" in args.tools:
+        # 'all' means every tool that is actually here, not a list of errors.
+        installed = {t["key"] for t in catalogue() if t["installed"]}
+        tools = [t for t in tools if t in installed]
 
     if args.wordlist and not os.path.isfile(args.wordlist):
         return None, f"--wordlist: no such file: {args.wordlist}"
@@ -349,6 +391,8 @@ def resolve_config(args: argparse.Namespace) -> tuple[Config | None, str]:
         passive_only=args.passive_only,
         ports_profile=ports_profile if not custom_ports else "custom",
         custom_ports=custom_ports,
+        protocol=args.protocol,
+        tools=tools,
         max_probe_hosts=args.max_probe_hosts,
         deep=args.deep,
         github_token=args.github_token,
@@ -358,7 +402,7 @@ def resolve_config(args: argparse.Namespace) -> tuple[Config | None, str]:
         verify_tls=args.verify_tls,
     )
 
-    if not cfg.active_chakras():
+    if not cfg.active_chakras() and not cfg.tools:
         return None, "every chakra is disabled — check --only / --skip."
     return cfg, ""
 
@@ -382,8 +426,11 @@ async def scan(cfg: Config, ui: TerminalUI, write: bool) -> int:
 
     if write:
         try:
-            paths = write_all(result, cfg.out_dir, cfg.formats)
+            problems: list[str] = []
+            paths = write_all(result, cfg.out_dir, cfg.formats, problems)
             ui.report_saved(paths)
+            for problem in problems:
+                ui.error(problem)
         except OSError as exc:
             ui.error(f"could not write report: {exc}")
             return 1
@@ -398,6 +445,9 @@ def main() -> int:
 
     if args.list_chakras:
         list_chakras()
+        return 0
+    if args.list_tools:
+        list_tools()
         return 0
 
     account_exit = run_account_command(args)

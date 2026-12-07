@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from core.models import ScanResult
+from core.ports import PROTOCOLS, TCP_PROFILES, UDP_PROFILES
 
 # Canonical chakra order. The CLI, the web dashboard and --only/--skip all
 # read this list, so adding a module here is the only wiring step needed.
@@ -36,24 +37,9 @@ CHAKRA_BY_KEY: dict[str, dict[str, str]] = {c["key"]: c for c in CHAKRAS}
 # the scan stays entirely within third-party data sources.
 ACTIVE_CHAKRAS = {"subs", "http", "takeover", "ports", "js"}
 
-PORT_PROFILES: dict[str, list[int]] = {
-    "top10": [21, 22, 25, 80, 443, 3306, 3389, 5432, 6379, 8080],
-    "top25": [
-        21, 22, 23, 25, 53, 80, 110, 143, 443, 445, 993, 995, 1433, 1521,
-        3000, 3306, 3389, 5432, 5900, 6379, 8000, 8080, 8443, 9200, 27017,
-    ],
-    "top100": [
-        21, 22, 23, 25, 53, 69, 79, 80, 81, 88, 110, 111, 123, 135, 139, 143,
-        161, 389, 443, 445, 465, 500, 512, 513, 514, 515, 587, 623, 631, 636,
-        873, 902, 989, 990, 993, 995, 1080, 1099, 1433, 1521, 1723, 1883,
-        2049, 2082, 2083, 2086, 2087, 2095, 2096, 2181, 2375, 2376, 2379,
-        3000, 3128, 3268, 3306, 3389, 4040, 4443, 4444, 4567, 4848, 5000,
-        5432, 5601, 5672, 5900, 5984, 5985, 6379, 6443, 7001, 7077, 7474,
-        8000, 8008, 8009, 8080, 8081, 8088, 8089, 8161, 8443, 8500, 8686,
-        8888, 9000, 9001, 9042, 9092, 9200, 9300, 9443, 10000, 11211, 15672,
-        27017, 27018, 50070,
-    ],
-}
+# Port lists live in core.ports. PORT_PROFILES is the set of names the CLI and
+# the dashboard accept; the lists themselves differ per protocol.
+PORT_PROFILES: tuple[str, ...] = tuple(TCP_PROFILES)
 
 
 @dataclass
@@ -62,7 +48,7 @@ class Config:
 
     domain: str
     out_dir: str = "reports"
-    formats: list[str] = field(default_factory=lambda: ["txt"])
+    formats: list[str] = field(default_factory=lambda: ["html"])
     concurrency: int = 50
     timeout: float = 10.0
     retries: int = 1
@@ -72,6 +58,8 @@ class Config:
     passive_only: bool = False
     ports_profile: str = "top25"
     custom_ports: list[int] = field(default_factory=list)
+    protocol: str = "tcp"            # tcp | udp | both
+    tools: list[str] = field(default_factory=list)   # external tool keys
     max_probe_hosts: int = 400
     max_js_hosts: int = 15
     deep: bool = False
@@ -91,11 +79,29 @@ class Config:
             self.max_probe_hosts = max(self.max_probe_hosts, 2000)
             self.max_js_hosts = max(self.max_js_hosts, 40)
 
+        if self.protocol not in PROTOCOLS:
+            self.protocol = "tcp"
+
     @property
-    def ports(self) -> list[int]:
+    def ports(self) -> Sequence[int]:
+        """TCP ports to scan. `all` is a range, not a 65535-item list."""
         if self.custom_ports:
             return sorted(set(self.custom_ports))
-        return PORT_PROFILES.get(self.ports_profile, PORT_PROFILES["top25"])
+        return TCP_PROFILES.get(self.ports_profile, TCP_PROFILES["top25"])
+
+    @property
+    def udp_ports(self) -> Sequence[int]:
+        if self.custom_ports:
+            return sorted(set(self.custom_ports))
+        return UDP_PROFILES.get(self.ports_profile, UDP_PROFILES["top25"])
+
+    @property
+    def scan_tcp(self) -> bool:
+        return self.protocol in ("tcp", "both")
+
+    @property
+    def scan_udp(self) -> bool:
+        return self.protocol in ("udp", "both")
 
     def enabled(self, key: str) -> tuple[bool, str]:
         """Return (should_run, reason_if_not)."""
@@ -118,6 +124,8 @@ class Config:
             "timeout": self.timeout,
             "wordlist": self.wordlist or "built-in",
             "ports": self.ports_profile,
+            "protocol": self.protocol,
+            "tools": list(self.tools),
             "passive_only": self.passive_only,
             "deep": self.deep,
             "chakras": self.active_chakras(),
